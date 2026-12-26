@@ -61,6 +61,40 @@ export interface RoutineDay {
   end_time: string | null;
 }
 
+/** Amounts are whole pesos. */
+export interface Account {
+  id: string;
+  name: string;
+  /** What it had before its first movement. */
+  opening: number;
+  archived_at: string | null;
+  deleted_at: string | null;
+}
+
+export interface MoneyCategory {
+  id: string;
+  name: string;
+  kind: "gasto" | "ingreso";
+  color: number;
+  /** The most to spend each month, or null. */
+  monthly_limit: number | null;
+  deleted_at: string | null;
+}
+
+export interface Movement {
+  id: string;
+  kind: "gasto" | "ingreso" | "traslado" | "ajuste";
+  day: string;
+  detail: string;
+  /** Positive, except in an "ajuste", which can take away. */
+  amount: number;
+  account_id: string;
+  /** Only in a "traslado": where the money goes. */
+  to_account_id: string | null;
+  category_id: string | null;
+  created_at: string;
+}
+
 /** When and where to announce tasks that are due. The switches are 0 or 1. */
 export interface Settings {
   notices: number;
@@ -73,6 +107,16 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = { notices: 1, today: 1, today_at: "08:00", tomorrow: 1, tomorrow_at: "19:00", windows: 1, android: 1 };
+
+/** The tables whose rows the app adds, edits and marks as deleted in the same way. */
+interface Listed {
+  categories: Category;
+  tasks: Task;
+  routines: Routine;
+  accounts: Account;
+  money_categories: MoneyCategory;
+  movements: Movement;
+}
 
 export type Table = keyof typeof FIELDS;
 
@@ -98,15 +142,23 @@ export const FIELDS = {
   routines: ["title", "category_id", "start_time", "end_time", "repeat", "weekdays", "starts_on", "ends_on", "deleted_at"],
   routine_days: ["routine_id", "day", "done_at", "skipped", "moved_to", "start_time", "end_time"],
   settings: ["notices", "today", "today_at", "tomorrow", "tomorrow_at", "windows", "android"],
+  accounts: ["name", "opening", "archived_at", "deleted_at"],
+  money_categories: ["name", "kind", "color", "monthly_limit", "deleted_at"],
+  movements: ["kind", "day", "detail", "amount", "account_id", "to_account_id", "category_id", "deleted_at"],
 } as const;
 
-/** Synced one group after the other, so that a problem with tasks never stops the notes. */
-const GROUPS: Table[][] = [["folders", "notes"], ["categories", "tasks", "routines", "routine_days", "settings"]];
+/** Synced one group after the other; a problem in one never stops the rest. */
+export const GROUPS: Table[][] = [
+  ["folders", "notes"],
+  ["categories", "tasks", "routines", "routine_days", "settings"],
+  ["accounts", "money_categories", "movements"],
+];
+const FIRST_CATEGORIES = ["Comida", "Servicios", "Mercado", "Gym", "Transporte"];
 const NOTE_TEXT = ["title", "body"];
 
-/** The same id on every device, so that two of them never create the same day twice. */
-async function dayId(routineId: string, day: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${routineId} ${day}`)));
+/** The same id on every device, so that two of them never create the same row twice. */
+async function sharedId(owner: string, name: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${owner} ${name}`)));
   hash[6] = (hash[6] & 0x0f) | 0x80;
   hash[8] = (hash[8] & 0x3f) | 0x80;
   const hex = [...hash.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -130,6 +182,12 @@ export function merge(table: Table, local: Fields, incoming: Fields, base: Field
     else merged[f] = local[f];
   }
   if (conflict) for (const f of content) merged[f] = incoming[f];
+  if (table === "movements" && (local.kind !== incoming.kind || local.kind === "traslado")) {
+    // These only make sense together: half of each side could send money to the account it leaves.
+    const shape = ["kind", "account_id", "to_account_id", "category_id"];
+    const side = shape.some((f) => changed(local, f)) ? local : incoming;
+    for (const f of shape) merged[f] = side[f];
+  }
   if (table === "notes") {
     // One device deleted a note while another was writing in it: keep it out of the trash.
     const edited = (side: Fields) => content.some((f) => changed(side, f));
@@ -197,8 +255,8 @@ export class Notebook {
   }
 
   /** Everything in the table that has not been deleted. */
-  list<T>(table: "categories" | "tasks" | "routines"): Promise<T[]> {
-    return this.#rows<T>(table, "deleted_at IS NULL");
+  list<T extends keyof Listed>(table: T): Promise<Listed[T][]> {
+    return this.#rows<Listed[T]>(table, "deleted_at IS NULL");
   }
 
   routineDays(): Promise<RoutineDay[]> {
@@ -209,20 +267,35 @@ export class Notebook {
     return (await this.#rows<Settings>("settings"))[0] ?? DEFAULT_SETTINGS;
   }
 
-  add(table: "categories" | "tasks" | "routines", fields: Partial<Category & Task & Routine>): Promise<string> {
+  /** Deleted accounts and categories come too: old movements still need their names. */
+  async money(): Promise<{ accounts: Account[]; categories: MoneyCategory[]; movements: Movement[] }> {
+    return {
+      accounts: await this.#rows<Account>("accounts"),
+      categories: await this.#rows<MoneyCategory>("money_categories"),
+      movements: await this.list("movements"),
+    };
+  }
+
+  async addFirstCategories(): Promise<void> {
+    if ((await this.#rows("money_categories")).length) return;
+    for (const [color, name] of FIRST_CATEGORIES.entries())
+      await this.#put("money_categories", await sharedId(this.uid, name), { name, kind: "gasto", color }, {});
+  }
+
+  add<T extends keyof Listed>(table: T, fields: Partial<Listed[T]>): Promise<string> {
     return this.#lock(() => this.#insert(table, fields));
   }
 
-  edit(table: "categories" | "tasks" | "routines", id: string, fields: Partial<Category & Task & Routine>): Promise<void> {
+  edit<T extends keyof Listed>(table: T, id: string, fields: Partial<Listed[T]>): Promise<void> {
     return this.#lock(() => this.#update(table, id, { ...fields, dirty: 1 }));
   }
 
-  remove(table: "categories" | "tasks" | "routines", id: string): Promise<void> {
+  remove(table: keyof Listed, id: string): Promise<void> {
     return this.#lock(() => this.#update(table, id, { deleted_at: new Date().toISOString(), dirty: 1 }));
   }
 
   async editRoutineDay(routineId: string, day: string, fields: Partial<RoutineDay>): Promise<void> {
-    await this.#put("routine_days", await dayId(routineId, day), { routine_id: routineId, day, skipped: 0 }, fields);
+    await this.#put("routine_days", await sharedId(routineId, day), { routine_id: routineId, day, skipped: 0 }, fields);
   }
 
   editSettings(fields: Partial<Settings>): Promise<void> {
@@ -323,7 +396,9 @@ export class Notebook {
 
   /** Callers must not run two syncs at once. */
   async sync(remote: Remote): Promise<void> {
-    for (const tables of GROUPS) await this.#syncTables(remote, tables);
+    const errors: unknown[] = [];
+    for (const tables of GROUPS) await this.#syncTables(remote, tables).catch((error) => errors.push(error));
+    if (errors.length) throw errors[0];
   }
 
   async #syncTables(remote: Remote, tables: Table[]): Promise<void> {

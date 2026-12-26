@@ -1,15 +1,16 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { mkdir, writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { ask } from "./ask.ts";
+import { $, fail, status } from "./dom.ts";
 import { createEditor, type NoteEditor } from "./editor.ts";
 import { exportFiles } from "./export.ts";
 import { bytesOf, compress } from "./images.ts";
 import type { Folder, Note, Notebook, Remote } from "./notebook.ts";
 import { isAndroid, phone } from "./platform.ts";
 import { createPlan } from "./tasks.ts";
+import { movementsCsv } from "./money.ts";
 import { label, pathOf, search, treeRows, withDescendants } from "./tree.ts";
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const title = $<HTMLTextAreaElement>("title");
 const query = $<HTMLInputElement>("search");
 
@@ -27,15 +28,6 @@ let current: Note | undefined;
 let editor: NoteEditor | undefined;
 
 const closed = new Set<string>(JSON.parse(localStorage.getItem("closed-folders") ?? "[]"));
-
-export function status(text: string) {
-  $("status").textContent = text;
-}
-
-export function fail(error: unknown) {
-  console.error(error);
-  status(`Error: ${error instanceof Error ? error.message : String(error)}`);
-}
 
 /** Runs a button's work and shows what went wrong. */
 const on = (id: string, work: () => unknown) => $(id).addEventListener("click", async () => {
@@ -400,6 +392,8 @@ on("export", async () => {
   await flush();
   const from = book;
   const { files, images } = exportFiles(await from.folders(), await from.notes());
+  const ledger = await from.money();
+  if (ledger.movements.length) files.set("Movimientos.csv", movementsCsv(ledger));
   const now = new Date();
   const two = (n: number) => String(n).padStart(2, "0");
   const name = `${import.meta.env.VITE_APP_NAME} ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}.${two(now.getSeconds())}`;

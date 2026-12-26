@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Notebook, type Db, type Note, type Remote, type Row, type Table, type Task } from "../src/notebook.ts";
+import { balance } from "../src/money.ts";
+import { Notebook, type Db, type Note, type Remote, type Row, type Table } from "../src/notebook.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
 const schema = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
@@ -13,6 +14,7 @@ function device(prepare?: (db: DatabaseSync) => void) {
   prepare?.(sqlite);
   sqlite.exec(schema("local_2.sql"));
   sqlite.exec(schema("local_3.sql"));
+  sqlite.exec(schema("local_4.sql"));
   // node:sqlite binds $1 by name, the plugin by position.
   const bind = (sql: string, args: unknown[] = []) =>
     Object.fromEntries(args.map((a, i) => [`$${i + 1}`, a] as const).filter(([k]) => new RegExp(`\\${k}(?!\\d)`).test(sql))) as Record<string, string>;
@@ -31,6 +33,7 @@ function device(prepare?: (db: DatabaseSync) => void) {
 function server() {
   const tables: Record<Table, Map<string, Row>> = {
     folders: new Map(), notes: new Map(), categories: new Map(), tasks: new Map(), routines: new Map(), routine_days: new Map(), settings: new Map(),
+    accounts: new Map(), money_categories: new Map(), movements: new Map(),
   };
   const images = new Map<string, string>();
   const remote: Remote = {
@@ -246,7 +249,7 @@ test("tasks, routine days and settings reach the other device, each change kept"
   await b.book.editSettings({ android: 0 });
   await settle();
   for (const { book } of [a, b]) {
-    const [t] = await book.list<Task>("tasks");
+    const [t] = await book.list("tasks");
     assert.deepEqual([t.due_date, t.done_at, t.category_id], ["2027-01-02", "2026-12-26T10:00:00.000Z", cat]);
     const days = await book.routineDays();
     assert.equal(days.length, 1);
@@ -269,4 +272,84 @@ test("notes still sync while the server has no task tables", async () => {
   assert.equal((await b.find(id)).body, "nuevo");
   await settle();
   assert.equal((await b.book.list("tasks")).length, 1);
+});
+
+/** Two devices with the same accounts, whose ids are returned. */
+async function wallets() {
+  const s = server(), a = device(), b = device();
+  for (const d of [a, b]) await d.book.addFirstCategories();
+  const bank = await a.book.add("accounts", { name: "Banco", opening: 1_000_000 });
+  const cash = await a.book.add("accounts", { name: "Efectivo", opening: 0 });
+  const food = (await a.book.money()).categories.find((c) => c.name === "Comida")!.id;
+  const settle = async () => { for (const d of [a, b, a, b]) await d.book.sync(s.remote); };
+  await settle();
+  const on = async (d: typeof a, id: string) => (await d.book.money()).movements.find((m) => m.id === id);
+  const totals = async (d: typeof a) => {
+    const { accounts, movements } = await d.book.money();
+    return Object.fromEntries(accounts.map((x) => [x.name, balance(x, movements, "9999-12-31")]));
+  };
+  return { s, a, b, bank, cash, food, settle, on, totals };
+}
+
+test("the first money categories are the same rows on every device, and stay deleted", async () => {
+  const { s, a, b, food, settle } = await wallets();
+  assert.equal(s.tables.money_categories.size, 5);
+  await a.book.remove("money_categories", food);
+  await settle();
+  const fresh = device();
+  await fresh.book.addFirstCategories();
+  await fresh.book.sync(s.remote);
+  for (const d of [b, fresh]) assert.equal((await d.book.money()).categories.find((c) => c.id === food)!.deleted_at !== null, true);
+});
+
+test("a transfer arrives whole, and an edit on each side never mixes its accounts", async () => {
+  const { a, b, bank, cash, food, settle, on, totals } = await wallets();
+  const id = await a.book.add("movements", { kind: "traslado", day: "2026-12-10", detail: "", amount: 200_000, account_id: bank, to_account_id: cash });
+  await settle();
+  assert.deepEqual(await totals(b), { Banco: 800_000, Efectivo: 200_000 });
+  // One turns it around while the other makes it an expense and also changes the amount.
+  await a.book.edit("movements", id, { account_id: cash, to_account_id: bank });
+  await b.book.edit("movements", id, { kind: "gasto", to_account_id: null, category_id: food, amount: 50_000 });
+  await settle();
+  const [x, y] = [await on(a, id), await on(b, id)];
+  for (const f of ["kind", "account_id", "to_account_id", "category_id", "amount"] as const) assert.equal(x![f], y![f]);
+  assert.deepEqual([x!.kind, x!.account_id, x!.to_account_id, x!.category_id, x!.amount], ["gasto", bank, null, food, 50_000]);
+  assert.deepEqual(await totals(a), await totals(b));
+});
+
+test("different fields of one expense changed on two devices are both kept", async () => {
+  const { a, b, bank, food, settle, on } = await wallets();
+  const id = await a.book.add("movements", { kind: "gasto", day: "2026-12-10", detail: "Almuerzo", amount: 20_000, account_id: bank, category_id: null });
+  await settle();
+  await a.book.edit("movements", id, { amount: 25_000 });
+  await b.book.edit("movements", id, { category_id: food });
+  await settle();
+  for (const d of [a, b]) assert.deepEqual([(await on(d, id))!.amount, (await on(d, id))!.category_id], [25_000, food]);
+});
+
+test("deleting an account or a category keeps its movements; a deleted movement stops counting everywhere", async () => {
+  const { a, b, bank, food, settle, totals } = await wallets();
+  const id = await a.book.add("movements", { kind: "gasto", day: "2026-12-10", detail: "", amount: 20_000, account_id: bank, category_id: food });
+  await a.book.remove("money_categories", food);
+  await a.book.remove("accounts", bank);
+  await settle();
+  assert.equal((await b.book.money()).movements.length, 1);
+  assert.equal((await totals(b)).Banco, 980_000);
+  await b.book.remove("movements", id);
+  await settle();
+  assert.equal((await totals(a)).Banco, 1_000_000);
+});
+
+test("the local file refuses an amount with decimals", async () => {
+  const { a, bank } = await wallets();
+  await assert.rejects(a.book.add("movements", { kind: "gasto", day: "2026-12-10", detail: "", amount: 0.5, account_id: bank }));
+});
+
+test("money syncs even when the tasks cannot", async () => {
+  const { s, a, b, bank } = await wallets();
+  const broken: Remote = { ...s.remote, index: async (t) => { if (t === "tasks") throw new Error("tasks"); return s.remote.index(t); } };
+  await a.book.add("movements", { kind: "ingreso", day: "2026-12-10", detail: "", amount: 1, account_id: bank });
+  await assert.rejects(a.book.sync(broken), /tasks/);
+  await b.book.sync(s.remote);
+  assert.equal((await b.book.money()).movements.length, 1);
 });

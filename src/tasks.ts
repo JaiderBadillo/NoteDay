@@ -3,20 +3,17 @@ import {
   type Item, type Notice, type Plan, type View,
 } from "./agenda.ts";
 import { ask } from "./ask.ts";
+import { $, COLORS, el, fail, fill, freeColor, icon, labelled, more, pressed, run } from "./dom.ts";
 import { askToNotify, canNotify, listenToWidget, pendingTicks, publish } from "./native.ts";
-import { DEFAULT_SETTINGS, type Category, type Note, type Notebook, type Routine, type Settings, type Task } from "./notebook.ts";
-import { fail, openNote } from "./notes.ts";
+import { DEFAULT_SETTINGS, type Category, type Note, type Notebook, type Routine, type Settings } from "./notebook.ts";
+import { openNote } from "./notes.ts";
 import { isAndroid, phone } from "./platform.ts";
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
-const MORE = icon("M5 12h.01M12 12h.01M19 12h.01");
 const LOOP = icon("M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3");
-const COLORS = ["Ámbar", "Azul", "Verde", "Rosa", "Violeta", "Naranja", "Celeste"];
 const VIEWS: [View, string][] = [["todas", "Todas"], ["hoy", "Hoy"], ["man", "Mañana"], ["sem", "Esta semana"], ["prox", "Próxima semana"], ["mes", "Este mes"]];
 const EMPTY = { hoy: null, man: null, days: {} };
 
-export type Section = "notas" | "tareas" | "agenda";
+export type Section = "notas" | "tareas" | "agenda" | "dinero";
 
 let book: Notebook | undefined;
 let changed = () => {};
@@ -29,42 +26,6 @@ let filter: string | null = null;
 let day = today;
 let summary: Omit<Notice, "at"> | undefined;
 let drawn = "";
-
-/** Runs a button's work and shows what went wrong. */
-const run = (work: () => unknown) => async () => {
-  try {
-    await work();
-  } catch (error) {
-    fail(error);
-  }
-};
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> & { key?: string } = {}, ...children: (Node | string)[]) {
-  const { key, ...rest } = props;
-  const node = document.createElement(tag);
-  Object.assign(node, rest);
-  if (key) node.dataset.key = key;
-  if (tag === "button" && !props.type) (node as HTMLButtonElement).type = "button";
-  node.append(...children);
-  return node;
-}
-
-/** Replaces the children and keeps the keyboard focus on the same control. */
-function fill(parent: HTMLElement, ...children: (Node | string)[]) {
-  const key = parent.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.key;
-  parent.replaceChildren(...children);
-  if (key) [...parent.querySelectorAll<HTMLElement>("[data-key]")].find((n) => n.dataset.key === key)?.focus();
-}
-
-const pressed = <T extends HTMLElement>(node: T, on: boolean) => {
-  node.setAttribute("aria-pressed", String(on));
-  return node;
-};
-const labelled = <T extends HTMLElement>(node: T, label: string) => {
-  node.setAttribute("aria-label", label);
-  return node;
-};
-const more = (label: string, key: string, work: () => unknown) => labelled(el("button", { className: "more", innerHTML: MORE, onclick: run(work), key }), label);
 
 // --- Sections ---
 
@@ -145,8 +106,8 @@ async function readAll(): Promise<string[]> {
   if (!from) return [];
   const ticks = pendingTicks();
   for (const tick of ticks) await setDone(from, tick, tick.done);
-  const next: Plan = { tasks: await from.list<Task>("tasks"), routines: await from.list<Routine>("routines"), routineDays: await from.routineDays() };
-  const cats = (await from.list<Category>("categories")).sort((a, b) => a.name.localeCompare(b.name, "es"));
+  const next: Plan = { tasks: await from.list("tasks"), routines: await from.list("routines"), routineDays: await from.routineDays() };
+  const cats = (await from.list("categories")).sort((a, b) => a.name.localeCompare(b.name, "es"));
   const prefs = await from.settings();
   if (from !== book) return [];
   const now = new Date();
@@ -394,8 +355,7 @@ $("new-category").addEventListener("submit", (event) => {
     const input = $("new-category").querySelector("input")!;
     const name = input.value.trim();
     if (!name || !book) return;
-    const free = COLORS.findIndex((_, i) => !categories.some((c) => c.color === i));
-    await book.add("categories", { name, color: free < 0 ? categories.length % COLORS.length : free });
+    await book.add("categories", { name, color: freeColor(categories) });
     input.value = "";
     await edited();
   })();

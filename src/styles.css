@@ -5,13 +5,13 @@
 [data-theme="noche"] {
   color-scheme: dark;
   --bg: #000000; --side: #121212; --raise: #242424; --field: #1c1c1c; --ink: #f5f5f5; --soft: #ababab; --line: #474747;
-  --primary: #f5f5f5; --on-primary: #000000; --warn: #ffc24d;
+  --primary: #f5f5f5; --on-primary: #000000; --warn: #ffc24d; --bad: #ff9a8a; --in: #338ced; --out: #e76624;
   --c0: #5a4100; --c1: #22397a; --c2: #12503b; --c3: #66284a; --c4: #48307d; --c5: #693313; --c6: #104f61;
 }
 [data-theme="dia"] {
   color-scheme: light;
   --bg: #ffffff; --side: #f3f3f3; --raise: #e4e4e4; --field: #ffffff; --ink: #111111; --soft: #595959; --line: #bdbdbd;
-  --primary: #111111; --on-primary: #ffffff; --warn: #8a5200;
+  --primary: #111111; --on-primary: #ffffff; --warn: #8a5200; --bad: #b3261e; --in: #257de0; --out: #f47230;
   --c0: #ffdc94; --c1: #c3d2ff; --c2: #b9e3d2; --c3: #f8c8dc; --c4: #dccbfa; --c5: #ffcdb5; --c6: #bfe6f2;
 }
 
@@ -231,6 +231,110 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 .notices .blocked { display: grid; gap: 8px; margin-bottom: 8px; }
 .notices .blocked strong { color: var(--warn); }
 
+/* Money */
+#money main { gap: 36px; padding-inline: clamp(16px, 3vw, 44px); }
+#money main > * { max-width: none; }
+#money main > header { display: none; }
+#money main section { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+#money main h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+#money main p { margin: 0; color: var(--soft); }
+.title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+.link { min-height: 44px; padding: 0; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--raise); }
+.tabs button { flex: 1; min-height: 44px; padding: 0 14px; border-radius: 9px; font-weight: 600; white-space: nowrap; }
+.tabs [aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+
+.movement { display: grid; gap: 16px; min-width: 0; }
+.movement .tabs button { padding: 0 2px; font-size: 14px; }
+.movement .amount { min-height: 56px; font-size: 26px; font-weight: 700; }
+.movement .categories { display: grid; gap: 6px; }
+.movement .categories > .title { font-weight: 600; }
+.movement .link { font-size: 14px; min-height: 32px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips .category { width: auto; }
+.movement .add { display: flex; gap: 6px; }
+.movement .add input { flex: 1; width: 0; }
+#register .primary { min-height: 50px; }
+.hint { display: flex; align-items: flex-start; gap: 6px; font-weight: 500; color: var(--soft); }
+.hint i { display: flex; padding-top: 2px; }
+.hint svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.cerca .hint, .hint.cerca { color: var(--warn); font-weight: 600; }
+.pasado .hint, .hint.pasado { color: var(--bad); font-weight: 600; }
+
+#money #money-total { font-size: 16px; font-weight: 400; color: var(--soft); }
+#money-total b { display: block; font-size: 56px; line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); overflow-wrap: anywhere; }
+#accounts { display: flex; flex-wrap: wrap; gap: 8px; }
+.account { position: relative; flex: 1 1 220px; display: flex; }
+.account > button:first-child { flex: 1; min-height: 60px; border: 2px solid transparent; border-radius: 12px; background: var(--raise); padding: 10px 46px 10px 16px; text-align: left; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; overflow-wrap: anywhere; }
+.account > [aria-pressed="true"]:first-child { border-color: var(--ink); }
+.account b { font-size: 22px; }
+.account small { flex-basis: 100%; font-size: 14px; color: var(--bad); }
+.account .more { position: absolute; right: 4px; top: 8px; width: 40px; height: 44px; }
+.month { border-top: 1px solid var(--line); padding-top: 28px; }
+#money .month h2 { font-size: 28px; letter-spacing: -0.02em; }
+#month-totals { margin: 0; display: flex; flex-wrap: wrap; gap: 14px 40px; }
+#month-totals dt { color: var(--soft); }
+#month-totals dd { margin: 0; font-size: 22px; font-weight: 600; }
+#limits .title:last-child { flex-wrap: nowrap; }
+#limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px 48px; }
+.meter { height: 12px; margin-top: 6px; border-radius: 6px; background: var(--raise); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 6px; background: var(--ink); }
+.cerca .meter i { background: var(--warn); }
+.pasado .meter i { background: var(--bad); }
+
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 36px 48px; }
+#bars { display: grid; }
+#bars button { position: relative; min-height: 48px; margin: 0 -8px; padding: 6px 8px; border-radius: 8px; text-align: left; }
+#bars button:hover, #bars [aria-pressed="true"] { background: var(--raise); }
+#bars .title > span { overflow-wrap: anywhere; min-width: 0; }
+#bars i { display: block; height: 10px; margin-top: 4px; border-radius: 0 4px 4px 0; background: var(--out); }
+.tip { position: absolute; z-index: 2; right: 8px; top: 100%; visibility: hidden; border-radius: 8px; padding: 6px 10px; background: var(--ink); color: var(--bg); font-size: 14px; text-align: left; white-space: nowrap; pointer-events: none; }
+.tip > * { display: block; }
+:focus-visible > .tip { visibility: visible; }
+@media (hover: hover) { button:hover > .tip { visibility: visible; } }
+.legend { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; }
+.legend .out { margin-left: 8px; }
+.in { background: var(--in); } .out { background: var(--out); }
+#months { position: relative; padding-left: 58px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#months .scale { position: absolute; left: 0; right: 0; top: 8px; height: 160px; }
+#months .scale span { position: absolute; left: 0; right: 0; height: 0; font-size: 13px; line-height: 0; color: var(--soft); }
+#months .scale span::after { content: ""; position: absolute; left: 52px; right: 0; border-bottom: 1px solid var(--raise); }
+#months button { position: relative; padding: 8px 0 0; display: flex; flex-direction: column; align-items: center; }
+#months .pair { height: 160px; display: flex; align-items: flex-end; gap: 2px; }
+#months .pair i { width: 14px; border-radius: 4px 4px 0 0; }
+#months .name { margin-top: 6px; padding: 4px 8px; border-radius: 8px; font-size: 14px; }
+#months button:hover .name, #months [aria-pressed="true"] .name { background: var(--raise); }
+#months [aria-pressed="true"] .name { font-weight: 700; }
+#months .tip { top: 0; right: auto; left: 0; }
+#months button:nth-child(n + 5) .tip { left: auto; right: 0; }
+#money summary { min-height: 44px; display: list-item; align-content: center; font-weight: 600; cursor: pointer; }
+
+#money table { width: 100%; border-collapse: collapse; }
+#money :is(th, td) { padding: 11px 12px 11px 0; border-bottom: 1px solid var(--raise); text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+#money thead :is(th, td) { padding-block: 0; border-color: var(--line); font-weight: 600; height: 44px; }
+#money .numbers :is(th, td):not(:first-child), #money .ledger :is(th, td):nth-last-child(2) { text-align: right; }
+#money .numbers :is(th, td):last-child { padding-right: 0; font-weight: 600; }
+#money .chip { display: inline-block; max-width: none; }
+#list-view, #category-view { display: grid; gap: 14px; justify-items: start; }
+#list-view > *, #category-view > * { min-width: 0; }
+#filters, #movements { width: 100%; }
+#filters form { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); padding: 8px 0; }
+#filters :is(input, select) { min-width: 0; }
+#movements { overflow-x: auto; }
+.ledger { min-width: 620px; }
+.ledger thead button { min-height: 44px; padding: 0; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.ledger thead svg { width: 16px; height: 16px; stroke-width: 2.2; }
+.ledger td:first-child { color: var(--soft); white-space: nowrap; }
+.ledger td:nth-last-child(2) { white-space: nowrap; font-weight: 600; }
+#money .ledger td:last-child { width: 40px; padding: 0; }
+.ledger .more { width: 40px; height: 44px; }
+#money .ledger tfoot :is(th, td) { border: 0; font-weight: 700; }
+.entry { width: 100%; min-height: 60px; padding: 6px 0; border-radius: 0; border-bottom: 1px solid var(--raise); display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
+.entry .what { font-weight: 500; }
+.entry .what small { font-weight: 400; }
+#money #movements .title { color: var(--ink); min-height: 52px; }
+
 /* Phone layout */
 @media (max-width: 700px) {
   body { font-size: 16px; line-height: 1.45; }
@@ -301,6 +405,15 @@ dialog .fields input, dialog .fields select { min-width: 0; }
   #week .c { background: var(--raise); }
   #week .task.card { border-radius: 14px; padding: 4px 16px; }
   #week .task.card :is(small, .more) { color: inherit; }
+  #money { gap: 28px; }
+  #money main > header { display: flex; }
+  #money-total b { font-size: 46px; }
+  .account { flex-basis: 100%; }
+  .account .more { margin: 0; }
+  #money .month { border: 0; padding: 0; }
+  #money .month h2 { font-size: 24px; }
+  #month-totals { gap: 12px 28px; }
+  #money .title > .tabs { flex: 1 1 100%; }
   dialog { width: 100%; max-width: 100%; max-height: 100%; margin-bottom: 0; border: 0; border-radius: 22px 22px 0 0; padding: 20px 20px 32px; }
   .ProseMirror h2 { font-size: 20px; }
   .ProseMirror ul[data-type="taskList"] li { padding: 11px 0; }

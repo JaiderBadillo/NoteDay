@@ -26,6 +26,12 @@ pub fn run() {
             sql: include_str!("local_3.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 4,
+            description: "money",
+            sql: include_str!("local_4.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     let builder = tauri::Builder::default();

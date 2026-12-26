@@ -32,7 +32,7 @@ export function remoteFor(client: SupabaseClient, uid: string): Remote {
       if (error) throw error;
       return (data as unknown as Row[]).map((row) => {
         // Postgres writes dates its own way; the merge compares them as text.
-        for (const f of ["trashed_at", "deleted_at", "done_at"]) if (row[f]) row[f] = new Date(row[f] as string).toISOString();
+        for (const f of ["trashed_at", "deleted_at", "done_at", "archived_at"]) if (row[f]) row[f] = new Date(row[f] as string).toISOString();
         // SQLite has no booleans.
         for (const f in row) if (typeof row[f] === "boolean") row[f] = Number(row[f]);
         return row;

@@ -11,7 +11,7 @@ export function fileName(text: string): string {
 export function exportFiles(folders: Folder[], notes: Note[]): { files: Map<string, string>; images: Set<string> } {
   const files = new Map<string, string>();
   const images = new Set<string>();
-  const taken = new Set<string>(["images"]);
+  const taken = new Set<string>(["images", "movimientos.csv"]);
   const unique = (dir: string, name: string, extension = "") => {
     for (let n = 1; ; n++) {
       const path = `${dir}${name}${n > 1 ? ` (${n})` : ""}${extension}`;

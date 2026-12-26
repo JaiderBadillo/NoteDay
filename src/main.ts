@@ -4,14 +4,15 @@ import { Window } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { readTaskLink } from "./links.ts";
-import { Notebook, type Remote } from "./notebook.ts";
-import { closeNotebook, fail, flush, onReplaced, openNotebook, refresh, status } from "./notes.ts";
+import { $, fail, status } from "./dom.ts";
+import { closeMoney, openMoney, refreshMoney } from "./dinero.ts";
+import { GROUPS, Notebook, type Remote } from "./notebook.ts";
+import { closeNotebook, flush, onReplaced, openNotebook, refresh } from "./notes.ts";
 import { isAndroid } from "./platform.ts";
 import { isOldSchema, remoteFor, supabase } from "./remote.ts";
 import { createStart } from "./start.ts";
 import { closeAgenda, openAgenda, refreshAgenda, showTasks } from "./tasks.ts";
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LAST_USER = "last-user";
 const db = await Database.load("sqlite:noteday.db");
 
@@ -52,7 +53,7 @@ async function sync() {
   } finally {
     syncing = false;
   }
-  if (current === book) await Promise.all([refresh(), refreshAgenda()]).catch(fail);
+  if (current === book) await Promise.all([refresh(), refreshAgenda(), refreshMoney()]).catch(fail);
   if (again) {
     again = false;
     scheduleSync();
@@ -79,12 +80,13 @@ async function open(uid: string) {
   remote = supabase && remoteFor(supabase, uid);
   await openNotebook(book, remote, scheduleSync);
   await openAgenda(book, scheduleSync);
+  await openMoney(book, scheduleSync);
   start?.hide();
   $("app").hidden = false;
   if (!supabase) return status("Supabase sin configurar: las notas solo se guardan en este dispositivo.");
   $("logout").hidden = false;
-  // Two channels: one that asks for a table the server lacks gets nothing at all.
-  channels = [["folders", "notes"], ["categories", "tasks", "routines", "routine_days", "settings"]].map((tables) => {
+  // One channel per group: one that asks for a table the server lacks gets nothing at all.
+  channels = GROUPS.map((tables) => {
     const channel = supabase!.channel(tables[1]);
     for (const table of tables) channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${uid}` }, scheduleSync);
     return channel.subscribe((state) => {
@@ -99,6 +101,7 @@ async function close() {
   channels = [];
   await closeNotebook();
   await closeAgenda();
+  closeMoney();
   book = remote = undefined;
   $("app").hidden = true;
 }
