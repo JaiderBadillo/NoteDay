@@ -3,29 +3,74 @@ export interface Db {
   select<T>(sql: string, args?: unknown[]): Promise<T>;
 }
 
-/** `rev` is the last server revision this copy is based on; 0 means never uploaded. */
-export interface Note {
+export interface Folder {
   id: string;
-  body: string;
-  image_path: string | null;
-  conflict_of: string | null;
-  rev: number;
-  created_at: string;
+  name: string;
+  parent_id: string | null;
+  deleted_at: string | null;
 }
 
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  folder_id: string | null;
+  trashed_at: string | null;
+}
+
+export type Table = "folders" | "notes";
+
+/** `rev` is the server revision this row is based on; 0 means never uploaded. */
+export type Row = Record<string, unknown> & { id: string; rev: number; created_at: string };
+type Local = Row & { dirty: number; base: string | null };
+
 export interface Remote {
-  fetch(): Promise<Note[]>;
-  /** Writes only if the server is still at `note.rev`; false means someone else changed it. */
-  push(note: Note): Promise<boolean>;
+  /** Id and revision of every row, to download only what changed. */
+  index(table: Table): Promise<{ id: string; rev: number }[]>;
+  rows(table: Table, ids: string[]): Promise<Row[]>;
+  /** Writes only if the server is still at `row.rev`; false means someone else changed it. */
+  push(table: Table, row: Row): Promise<boolean>;
   upload(path: string, dataUrl: string): Promise<void>;
   download(path: string): Promise<string>;
 }
 
-const COLUMNS = "id, body, image_path, conflict_of, rev, created_at";
+export const FIELDS = {
+  folders: ["name", "parent_id", "deleted_at"],
+  notes: ["title", "body", "folder_id", "trashed_at"],
+} as const;
 
-/** One user's notes in SQLite. The main note's id is the user id, so every device agrees on it. */
+const CONTENT = ["title", "body"];
+
+type Fields = Record<string, unknown>;
+
+const pick = (table: Table, row: Fields): Fields => Object.fromEntries(FIELDS[table].map((f) => [f, row[f] ?? null]));
+
+/** Three-way merge. `conflict` means both sides changed the text and the local one needs its own copy. */
+export function merge(table: Table, local: Fields, incoming: Fields, base: Fields | null) {
+  const merged: Fields = {};
+  const changed = (side: Fields, f: string) => !base || side[f] !== base[f];
+  let conflict = false;
+  for (const f of FIELDS[table]) {
+    if (local[f] === incoming[f] || !changed(local, f)) merged[f] = incoming[f];
+    else if (CONTENT.includes(f) && changed(incoming, f)) conflict = true;
+    // A name or a place changed on both sides: the last one to sync wins.
+    else merged[f] = local[f];
+  }
+  if (conflict) for (const f of CONTENT) merged[f] = incoming[f];
+  if (table === "notes") {
+    // One device deleted a note while another was writing in it: keep it out of the trash.
+    const edited = (side: Fields) => CONTENT.some((f) => changed(side, f));
+    const trashed = (side: Fields) => side.trashed_at && !base?.trashed_at;
+    if ((trashed(local) && !trashed(incoming) && edited(incoming)) || (trashed(incoming) && !trashed(local) && edited(local) && !conflict))
+      merged.trashed_at = null;
+  }
+  return { merged, conflict };
+}
+
+/** One user's folders and notes in SQLite. */
 export class Notebook {
-  /** Grows when a server version replaces the text on screen; edits carry the value they saw. */
+  /** The note on screen. `generation` grows when a server version replaces its text. */
+  openId: string | undefined;
   generation = 0;
   #queue: Promise<unknown> = Promise.resolve();
   private db: Db;
@@ -45,41 +90,109 @@ export class Notebook {
     return run;
   }
 
-  async main(): Promise<Note | undefined> {
-    return (await this.#rows("id = $2", [this.uid]))[0];
+  #rows<T = Local>(table: Table, where = "1", args: unknown[] = []): Promise<T[]> {
+    return this.db.select<T[]>(`SELECT * FROM ${table} WHERE user_id = $1 AND ${where}`, [this.uid, ...args]);
   }
 
-  copies(): Promise<Note[]> {
-    return this.#rows("conflict_of IS NOT NULL ORDER BY created_at DESC");
+  folders(): Promise<Folder[]> {
+    return this.#rows<Folder>("folders", "deleted_at IS NULL");
   }
 
-  #rows(where: string, args: unknown[] = []) {
-    return this.db.select<(Note & { dirty: number })[]>(
-      `SELECT ${COLUMNS}, dirty FROM notes WHERE user_id = $1 AND ${where}`,
-      [this.uid, ...args],
+  /** Every note, the trash included. */
+  notes(): Promise<Note[]> {
+    return this.#rows<Note>("notes");
+  }
+
+  async #insert(table: Table, fields: Fields, extra: Fields = {}): Promise<string> {
+    const row: Fields = {
+      user_id: this.uid, id: crypto.randomUUID(), ...pick(table, fields), rev: 0, created_at: new Date().toISOString(), dirty: 1, ...extra,
+    };
+    const names = Object.keys(row);
+    await this.db.execute(
+      `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map((_, i) => `$${i + 1}`).join(", ")})`,
+      Object.values(row),
+    );
+    return row.id as string;
+  }
+
+  async #update(table: Table, id: string, fields: Fields): Promise<void> {
+    const names = Object.keys(fields);
+    await this.db.execute(
+      `UPDATE ${table} SET ${names.map((n, i) => `${n} = $${i + 3}`).join(", ")} WHERE user_id = $1 AND id = $2`,
+      [this.uid, id, ...Object.values(fields)],
     );
   }
 
-  save(body: string, imagePath: string | null, generation: number): Promise<void> {
+  addFolder(name: string, parentId: string | null): Promise<string> {
+    return this.#lock(() => this.#insert("folders", { name, parent_id: parentId }));
+  }
+
+  editFolder(id: string, fields: Partial<Pick<Folder, "name" | "parent_id">>): Promise<void> {
+    return this.#lock(() => this.#update("folders", id, { ...fields, dirty: 1 }));
+  }
+
+  /** Deletes the folders and moves their notes to the trash. */
+  deleteFolders(ids: string[]): Promise<void> {
     return this.#lock(async () => {
-      // The edit was typed over text that a server version has since replaced: keep both.
-      if (generation !== this.generation) return this.#keepCopy(body, imagePath);
+      const now = new Date().toISOString();
+      const list = ids.map((_, i) => `$${i + 3}`).join(", ");
+      // Notes first: stopping halfway must not leave them out of both the tree and the trash.
       await this.db.execute(
-        `INSERT INTO notes (user_id, id, body, image_path, conflict_of, rev, created_at, dirty)
-         VALUES ($1, $1, $2, $3, NULL, 0, $4, 1)
-         ON CONFLICT (user_id, id) DO UPDATE SET body = excluded.body, image_path = excluded.image_path, dirty = 1`,
-        [this.uid, body, imagePath, new Date().toISOString()],
+        `UPDATE notes SET trashed_at = $2, dirty = 1 WHERE user_id = $1 AND trashed_at IS NULL AND folder_id IN (${list})`,
+        [this.uid, now, ...ids],
+      );
+      await this.db.execute(
+        `UPDATE folders SET deleted_at = $2, dirty = 1 WHERE user_id = $1 AND id IN (${list})`,
+        [this.uid, now, ...ids],
       );
     });
   }
 
-  async addImage(dataUrl: string): Promise<string> {
-    const path = `${this.uid}/${crypto.randomUUID()}.jpg`;
-    await this.#cacheImage(path, dataUrl, 0);
-    return path;
+  addNote(folderId: string | null): Promise<string> {
+    return this.#lock(() => this.#insert("notes", { title: "", body: "", folder_id: folderId }, { conflict_of: null }));
   }
 
-  async image(path: string, remote?: Remote): Promise<string | undefined> {
+  moveNote(id: string, folderId: string | null): Promise<void> {
+    return this.#lock(() => this.#update("notes", id, { folder_id: folderId, dirty: 1 }));
+  }
+
+  trashNote(id: string): Promise<void> {
+    return this.#lock(() => this.#update("notes", id, { trashed_at: new Date().toISOString(), dirty: 1 }));
+  }
+
+  restoreNote(id: string): Promise<void> {
+    return this.#lock(() => this.#update("notes", id, { trashed_at: null, dirty: 1 }));
+  }
+
+  saveNote(id: string, title: string, body: string, generation: number): Promise<void> {
+    return this.#lock(async () => {
+      // Typed over text that a server version has since replaced: keep both.
+      if (id === this.openId && generation !== this.generation) {
+        const [note] = await this.#rows<Local>("notes", "id = $2", [id]);
+        return this.#keepCopy({ ...note, title, body });
+      }
+      await this.#update("notes", id, { title, body, dirty: 1 });
+    });
+  }
+
+  async #keepCopy(note: Local): Promise<void> {
+    const day = new Date().toLocaleDateString("es", { day: "numeric", month: "short" });
+    await this.#insert(
+      "notes",
+      { ...note, title: `${note.title || "Sin título"} (otra versión, ${day})`, trashed_at: null },
+      { conflict_of: note.id },
+    );
+  }
+
+  /** Stores a compressed image and returns how a note refers to it. */
+  async addImage(dataUrl: string): Promise<string> {
+    const name = `${crypto.randomUUID()}.jpg`;
+    await this.#cacheImage(`${this.uid}/${name}`, dataUrl, 0);
+    return `images/${name}`;
+  }
+
+  async image(src: string, remote?: Remote): Promise<string | undefined> {
+    const path = `${this.uid}/${src.slice("images/".length)}`;
     const [row] = await this.db.select<{ data_url: string }[]>("SELECT data_url FROM images WHERE path = $1", [path]);
     if (row || !remote) return row?.data_url;
     const dataUrl = await remote.download(path);
@@ -94,21 +207,10 @@ export class Notebook {
     );
   }
 
-  async #keepCopy(body: string, imagePath: string | null): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO notes (user_id, id, body, image_path, conflict_of, rev, created_at, dirty)
-       VALUES ($1, $2, $3, $4, $1, 0, $5, 1)`,
-      [this.uid, crypto.randomUUID(), body, imagePath, new Date().toISOString()],
-    );
-  }
-
   /** Callers must not run two syncs at once. */
   async sync(remote: Remote): Promise<void> {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const incoming = await remote.fetch();
-      await this.#lock(async () => {
-        for (const note of incoming) await this.#apply(note);
-      });
+      for (const table of ["folders", "notes"] as const) await this.#pull(remote, table);
 
       // Images first, so another device never sees a note whose image is missing.
       const pending = await this.db.select<{ path: string; data_url: string }[]>(
@@ -121,38 +223,55 @@ export class Notebook {
       }
 
       let conflict = false;
-      for (const note of await this.#rows("dirty = 1")) {
-        if (!(await remote.push(note))) {
-          conflict = true;
-          continue;
+      for (const table of ["folders", "notes"] as const) {
+        for (const row of await this.#rows(table, "dirty = 1")) {
+          if (await remote.push(table, row)) await this.#lock(() => this.#pushed(table, row));
+          else conflict = true;
         }
-        // Stays dirty if the user kept typing during the upload.
-        await this.#lock(() =>
-          this.db.execute(
-            `UPDATE notes SET rev = $1, dirty = NOT (body = $2 AND image_path IS $3) WHERE user_id = $4 AND id = $5`,
-            [note.rev + 1, note.body, note.image_path, this.uid, note.id],
-          ),
-        );
       }
       if (!conflict) return;
     }
-    throw new Error("La nota cambió varias veces durante la sincronización");
+    throw new Error("Las notas cambiaron varias veces durante la sincronización");
   }
 
-  async #apply(incoming: Note): Promise<void> {
-    const [local] = await this.#rows("id = $2", [incoming.id]);
-    if (local && incoming.rev <= local.rev) return;
-    const same = local && local.body === incoming.body && local.image_path === incoming.image_path;
-    if (local?.dirty && !same) await this.#keepCopy(local.body, local.image_path);
-    await this.db.execute(
-      `INSERT INTO notes (user_id, id, body, image_path, conflict_of, rev, created_at, dirty)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
-       ON CONFLICT (user_id, id) DO UPDATE SET body = excluded.body, image_path = excluded.image_path, rev = excluded.rev, dirty = 0`,
-      [this.uid, incoming.id, incoming.body, incoming.image_path, incoming.conflict_of, incoming.rev, incoming.created_at],
-    );
-    if (incoming.id === this.uid && !same) {
+  async #pull(remote: Remote, table: Table): Promise<void> {
+    const local = await this.db.select<{ id: string; rev: number }[]>(`SELECT id, rev FROM ${table} WHERE user_id = $1`, [this.uid]);
+    const known = new Map(local.map((row) => [row.id, row.rev]));
+    const news = (await remote.index(table)).filter(({ id, rev }) => rev > (known.get(id) ?? 0)).map(({ id }) => id);
+    for (let i = 0; i < news.length; i += 50) {
+      const rows = await remote.rows(table, news.slice(i, i + 50));
+      await this.#lock(async () => {
+        for (const row of rows) await this.#apply(table, row);
+      });
+    }
+  }
+
+  async #pushed(table: Table, sent: Local): Promise<void> {
+    const [now] = await this.#rows(table, "id = $2", [sent.id]);
+    // Stays dirty if the user kept editing during the upload.
+    const dirty = FIELDS[table].some((f) => now[f] !== sent[f]) ? 1 : 0;
+    await this.#update(table, sent.id, { rev: sent.rev + 1, base: JSON.stringify(pick(table, sent)), dirty });
+  }
+
+  async #apply(table: Table, row: Row): Promise<void> {
+    const incoming = pick(table, row);
+    // Written by the first version of the app, which kept one image outside the text.
+    if (row.image_path) incoming.body += `\n\n![](images/${String(row.image_path).split("/").pop()})`;
+    const base = JSON.stringify(incoming);
+    const [local] = await this.#rows(table, "id = $2", [row.id]);
+    if (!local) {
+      const extra = { id: row.id, rev: row.rev, created_at: row.created_at, dirty: 0, base };
+      await this.#insert(table, incoming, table === "notes" ? { ...extra, conflict_of: row.conflict_of ?? null } : extra);
+      return;
+    }
+    if (row.rev <= local.rev) return;
+    const { merged, conflict } = merge(table, local, incoming, local.dirty ? local.base && JSON.parse(local.base) : pick(table, local));
+    if (conflict) await this.#keepCopy(local);
+    const dirty = FIELDS[table].some((f) => merged[f] !== incoming[f]) ? 1 : 0;
+    await this.#update(table, row.id, { ...merged, rev: row.rev, base, dirty });
+    if (row.id === this.openId && CONTENT.some((f) => merged[f] !== local[f])) {
       this.generation++;
-      this.onReplaced(incoming);
+      this.onReplaced({ ...(merged as unknown as Note), id: row.id });
     }
   }
 }

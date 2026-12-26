@@ -4,22 +4,39 @@ use tauri_plugin_sql::{Migration, MigrationKind};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let migrations = vec![Migration {
-        version: 1,
-        description: "notes_and_images",
-        sql: include_str!("local.sql"),
-        kind: MigrationKind::Up,
-    }];
+    let migrations = vec![
+        Migration {
+            version: 1,
+            description: "notes_and_images",
+            sql: include_str!("local.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "folders_titles_trash",
+            sql: include_str!("local_2.sql"),
+            kind: MigrationKind::Up,
+        },
+    ];
 
-    let builder = tauri::Builder::default().plugin(
-        tauri_plugin_sql::Builder::default()
-            .add_migrations("sqlite:noteday.db", migrations)
-            .build(),
-    );
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_sql::Builder::default()
+                .add_migrations("sqlite:noteday.db", migrations)
+                .build(),
+        );
 
     #[cfg(desktop)]
     let builder = builder
         .setup(|app| {
+            if let (Some(window), Some(name)) =
+                (app.get_webview_window("main"), &app.config().product_name)
+            {
+                window.set_title(name)?;
+            }
             tauri::WebviewWindowBuilder::new(
                 app,
                 "widget",

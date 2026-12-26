@@ -2,115 +2,227 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Notebook, type Db, type Note, type Remote } from "../src/notebook.ts";
+import { Notebook, type Db, type Note, type Remote, type Row, type Table } from "../src/notebook.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
+const schema = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
 
-function device() {
+function device(prepare?: (db: DatabaseSync) => void) {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(new URL("../src-tauri/src/local.sql", import.meta.url), "utf8"));
-  // node:sqlite binds $1 by name, like the plugin binds it by position.
+  sqlite.exec(schema("local.sql"));
+  prepare?.(sqlite);
+  sqlite.exec(schema("local_2.sql"));
+  // node:sqlite binds $1 by name, the plugin by position.
   const bind = (sql: string, args: unknown[] = []) =>
-    Object.fromEntries(args.map((a, i) => [`$${i + 1}`, a]).filter(([k]) => sql.includes(k as string))) as Record<string, string>;
+    Object.fromEntries(args.map((a, i) => [`$${i + 1}`, a] as const).filter(([k]) => new RegExp(`\\${k}(?!\\d)`).test(sql))) as Record<string, string>;
   const db: Db = {
     execute: async (sql, args) => sqlite.prepare(sql).run(bind(sql, args)),
-    select: async <T>(sql: string, args?: unknown[]) => sqlite.prepare(sql).all(bind(sql, args)) as T,
+    select: async <T>(sql: string, args?: unknown[]) => sqlite.prepare(sql).all(bind(sql, args)).map((r) => ({ ...r })) as T,
   };
   const screen = { body: "" };
   const book = new Notebook(db, UID, (n) => { screen.body = n.body; });
-  return { book, screen, type: (body: string, image: string | null = null) => book.save(body, image, book.generation) };
+  const find = async (id: string) => (await book.notes()).find((n) => n.id === id)!;
+  const others = async (id: string) => (await book.notes()).filter((n) => n.id !== id);
+  const write = (id: string, title: string, body: string) => book.saveNote(id, title, body, book.generation);
+  return { book, screen, find, others, write };
 }
 
 function server() {
-  const rows = new Map<string, Note>();
+  const tables: Record<Table, Map<string, Row>> = { folders: new Map(), notes: new Map() };
   const images = new Map<string, string>();
   const remote: Remote = {
-    fetch: async () => [...rows.values()].map((n) => ({ ...n })),
-    push: async (n) => {
-      if ((rows.get(n.id)?.rev ?? 0) !== n.rev) return false;
-      rows.set(n.id, { ...n, rev: n.rev + 1 });
+    index: async (t) => [...tables[t].values()].map(({ id, rev }) => ({ id, rev })),
+    rows: async (t, ids) => ids.map((id) => ({ ...tables[t].get(id)! })),
+    push: async (t, row) => {
+      if ((tables[t].get(row.id)?.rev ?? 0) !== row.rev) return false;
+      const { dirty: _d, base: _b, ...sent } = row;
+      tables[t].set(row.id, { ...sent, rev: row.rev + 1 } as Row);
       return true;
     },
     upload: async (path, data) => void images.set(path, data),
     download: async (path) => images.get(path)!,
   };
-  return { rows, images, remote };
+  return { tables, images, remote };
 }
 
-test("an edit reaches the other device", async () => {
+/** Two devices that already share one folder and one note in it. */
+async function pair() {
   const s = server(), a = device(), b = device();
-  await a.type("hola");
+  const folder = await a.book.addFolder("Casa", null);
+  const id = await a.book.addNote(folder);
+  await a.write(id, "Título", "base");
   await a.book.sync(s.remote);
   await b.book.sync(s.remote);
-  assert.equal(b.screen.body, "hola");
-  assert.equal((await b.book.copies()).length, 0);
+  const settle = async () => { for (const d of [a, b, a, b]) await d.book.sync(s.remote); };
+  const same = async () => {
+    const view = async (d: typeof a) => JSON.stringify([await d.book.folders(), await d.book.notes()].map((l) =>
+      l.map(({ id, title, body, name, folder_id, parent_id, trashed_at }: any) => [id, title, body, name, folder_id, parent_id, trashed_at]).sort()));
+    assert.equal(await view(a), await view(b));
+  };
+  return { s, a, b, folder, id, settle, same };
+}
+
+test("folders and notes reach the other device", async () => {
+  const { b, folder, id } = await pair();
+  assert.deepEqual((await b.book.folders()).map((f) => f.name), ["Casa"]);
+  const note = await b.find(id);
+  assert.deepEqual([note.title, note.body, note.folder_id], ["Título", "base", folder]);
 });
 
-test("offline edits on both devices keep both versions everywhere", async () => {
-  const s = server(), a = device(), b = device();
-  await a.type("base");
-  await a.book.sync(s.remote);
-  await b.book.sync(s.remote);
-  await a.type("de A");
-  await b.type("de B");
-  await a.book.sync(s.remote);
-  await b.book.sync(s.remote);
-  await a.book.sync(s.remote);
+test("text edited on both devices keeps both versions everywhere", async () => {
+  const { a, b, id, settle, same } = await pair();
+  await a.write(id, "Título", "de A");
+  await b.write(id, "Título", "de B");
+  await settle();
+  await same();
+  assert.equal((await a.find(id)).body, "de A");
+  const [copy, ...rest] = await a.others(id);
+  assert.equal(copy.body, "de B");
+  assert.match(copy.title, /^Título \(otra versión/);
+  assert.equal(rest.length, 0);
+});
+
+test("different kinds of change on each device are combined without a copy", async () => {
+  const { a, b, folder, id, settle, same } = await pair();
+  const other = await a.book.addFolder("Otra", folder);
+  await a.book.moveNote(id, other);
+  await b.write(id, "Título", "escrito en B");
+  await settle();
+  await same();
+  const note = await a.find(id);
+  assert.deepEqual([note.folder_id, note.body], [other, "escrito en B"]);
+  assert.equal((await a.others(id)).length, 0);
+});
+
+test("title on one side and text on the other are combined", async () => {
+  const { a, b, id, settle, same } = await pair();
+  await a.write(id, "Nuevo título", "base");
+  await b.write(id, "Título", "nuevo texto");
+  await settle();
+  await same();
+  const note = await a.find(id);
+  assert.deepEqual([note.title, note.body], ["Nuevo título", "nuevo texto"]);
+});
+
+for (const first of ["trash", "edit"] as const) {
+  test(`a note deleted on one device while edited on the other stays out of the trash (${first} syncs first)`, async () => {
+    const { s, a, b, id, settle, same } = await pair();
+    await a.book.trashNote(id);
+    await b.write(id, "Título", "sigo escribiendo");
+    await (first === "trash" ? a : b).book.sync(s.remote);
+    await (first === "trash" ? b : a).book.sync(s.remote);
+    await settle();
+    await same();
+    const note = await a.find(id);
+    assert.deepEqual([note.trashed_at, note.body], [null, "sigo escribiendo"]);
+  });
+}
+
+test("the trash syncs and a note can be restored", async () => {
+  const { a, b, id, settle } = await pair();
+  await a.book.trashNote(id);
+  await settle();
+  assert.ok((await b.find(id)).trashed_at);
+  await b.book.restoreNote(id);
+  await settle();
+  assert.equal((await a.find(id)).trashed_at, null);
+  assert.equal((await a.find(id)).body, "base");
+});
+
+test("deleting folders sends their notes to the trash and leaves the rest", async () => {
+  const { a, b, folder, id, settle } = await pair();
+  const inner = await a.book.addFolder("Dentro", folder);
+  const deep = await a.book.addNote(inner), loose = await a.book.addNote(null);
+  await a.book.deleteFolders([folder, inner]);
+  await settle();
   for (const d of [a, b]) {
-    assert.equal((await d.book.main())?.body, "de A");
-    assert.deepEqual((await d.book.copies()).map((n) => n.body), ["de B"]);
+    assert.equal((await d.book.folders()).length, 0);
+    assert.ok((await d.find(id)).trashed_at && (await d.find(deep)).trashed_at);
+    assert.equal((await d.find(loose)).trashed_at, null);
   }
 });
 
-test("a change that lands between fetch and push is not overwritten", async () => {
-  const s = server(), a = device(), b = device();
-  await b.type("de B");
-  await a.type("de A");
+test("a folder renamed on one device and moved on the other gets both changes", async () => {
+  const { a, b, folder, settle, same } = await pair();
+  const parent = await a.book.addFolder("Principal", null);
+  await a.book.editFolder(folder, { parent_id: parent });
+  await b.book.editFolder(folder, { name: "Hogar" });
+  await settle();
+  await same();
+  const moved = (await a.book.folders()).find((f) => f.id === folder)!;
+  assert.deepEqual([moved.name, moved.parent_id], ["Hogar", parent]);
+});
+
+test("a change that lands between download and upload is not overwritten", async () => {
+  const { s, a, b, id } = await pair();
+  await a.write(id, "Título", "de A");
+  await b.write(id, "Título", "de B");
   let raced = false;
-  await a.book.sync({ ...s.remote, push: async (n) => {
+  await a.book.sync({ ...s.remote, push: async (t, r) => {
     if (!raced) { raced = true; await b.book.sync(s.remote); }
-    return s.remote.push(n);
+    return s.remote.push(t, r);
   } });
-  assert.equal((await a.book.main())?.body, "de B");
-  assert.deepEqual((await a.book.copies()).map((n) => n.body), ["de A"]);
+  assert.equal((await a.find(id)).body, "de B");
+  assert.deepEqual((await a.others(id)).map((n) => n.body), ["de A"]);
 });
 
 test("typing during the upload is kept and sent next time", async () => {
-  const s = server(), a = device();
-  await a.type("uno");
-  await a.book.sync({ ...s.remote, push: async (n) => { await a.type("uno dos"); return s.remote.push(n); } });
-  assert.equal((await a.book.main())?.body, "uno dos");
+  const { s, a, id } = await pair();
+  await a.write(id, "Título", "uno");
+  await a.book.sync({ ...s.remote, push: async (t, r) => { await a.write(id, "Título", "uno dos"); return s.remote.push(t, r); } });
   await a.book.sync(s.remote);
-  assert.equal(s.rows.get(UID)?.body, "uno dos");
-  assert.equal((await a.book.copies()).length, 0);
+  assert.equal(s.tables.notes.get(id)!.body, "uno dos");
+  assert.equal((await a.others(id)).length, 0);
 });
 
-test("a keystroke over replaced text becomes a copy", async () => {
-  const s = server(), a = device(), b = device();
-  await a.type("nuevo");
-  await a.book.sync(s.remote);
+test("a keystroke over text the server just replaced becomes a copy", async () => {
+  const { s, a, b, id } = await pair();
+  b.book.openId = id;
   const seen = b.book.generation;
+  await a.write(id, "Título", "nuevo");
+  await a.book.sync(s.remote);
   await b.book.sync(s.remote);
-  await b.book.save("viejo+", null, seen);
-  assert.equal((await b.book.main())?.body, "nuevo");
-  assert.deepEqual((await b.book.copies()).map((n) => n.body), ["viejo+"]);
+  assert.equal(b.screen.body, "nuevo");
+  await b.book.saveNote(id, "Título", "base+", seen);
+  assert.equal((await b.find(id)).body, "nuevo");
+  assert.deepEqual((await b.others(id)).map((n) => n.body), ["base+"]);
 });
 
 test("a lost upload reply does not create a copy", async () => {
-  const s = server(), a = device();
-  await a.type("hola");
-  await assert.rejects(a.book.sync({ ...s.remote, push: async (n) => { await s.remote.push(n); throw new Error("red"); } }));
+  const { s, a, id } = await pair();
+  await a.write(id, "Título", "hola");
+  await assert.rejects(a.book.sync({ ...s.remote, push: async (t, r) => { await s.remote.push(t, r); throw new Error("red"); } }));
   await a.book.sync(s.remote);
-  assert.equal((await a.book.copies()).length, 0);
-  assert.equal(s.rows.get(UID)?.rev, 1);
+  assert.equal((await a.others(id)).length, 0);
+  assert.equal(s.tables.notes.get(id)!.rev, 2);
 });
 
-test("an image is uploaded with the note and shown on the other device", async () => {
-  const s = server(), a = device(), b = device();
-  const path = await a.book.addImage("data:image/jpeg;base64,AAAA");
-  await a.type("foto", path);
-  await a.book.sync(s.remote);
-  await b.book.sync(s.remote);
-  const note = await b.book.main();
-  assert.equal(await b.book.image(note!.image_path!, s.remote), "data:image/jpeg;base64,AAAA");
+test("several images travel with the note", async () => {
+  const { a, b, s, id, settle } = await pair();
+  const one = await a.book.addImage("data:image/jpeg;base64,AAAA"), two = await a.book.addImage("data:image/jpeg;base64,BBBB");
+  await a.write(id, "Fotos", `![](${one})\n\ntexto\n\n![](${two})`);
+  await settle();
+  assert.equal(await b.book.image(one, s.remote), "data:image/jpeg;base64,AAAA");
+  assert.equal(await b.book.image(two, s.remote), "data:image/jpeg;base64,BBBB");
+});
+
+test("the first version's notes survive the upgrade on both devices", async () => {
+  const old = (dirty: number, rev: number, body = "vieja") => (db: DatabaseSync) => {
+    db.exec(`INSERT INTO notes VALUES ('${UID}','${UID}','${body}','${UID}/f.jpg',NULL,${rev},'2026-12-26T00:00:00Z',${dirty})`);
+    db.exec(`INSERT INTO images VALUES ('${UID}/f.jpg','${UID}','data:foto',1)`);
+  };
+  const s = server(), a = device(old(0, 3)), b = device(old(0, 3));
+  // The server still holds the row as the first version wrote it.
+  s.tables.notes.set(UID, { id: UID, body: "vieja", image_path: `${UID}/f.jpg`, title: "", folder_id: null, trashed_at: null, conflict_of: null, rev: 3, created_at: "2026-12-26T00:00:00Z" });
+  for (const d of [a, b, a]) await d.book.sync(s.remote);
+  for (const d of [a, b]) {
+    const notes = await d.book.notes();
+    assert.deepEqual(notes.map((n: Note) => n.body), ["vieja\n\n![](images/f.jpg)"]);
+    assert.equal(await d.book.image("images/f.jpg"), "data:foto");
+  }
+  // One that never reached the server keeps waiting to be sent.
+  const c = device(old(1, 0, "sin subir"));
+  const s2 = server();
+  await c.book.sync(s2.remote);
+  assert.equal(s2.tables.notes.get(UID)!.body, "sin subir\n\n![](images/f.jpg)");
 });

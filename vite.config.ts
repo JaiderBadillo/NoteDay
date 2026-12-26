@@ -1,9 +1,13 @@
 import { defineConfig } from "vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+import { readFileSync } from "node:fs";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
+// The visible name lives only in tauri.conf.json.
+process.env.VITE_APP_NAME = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).productName;
+
 export default defineConfig(() => ({
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

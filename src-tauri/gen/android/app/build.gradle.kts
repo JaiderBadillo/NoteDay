@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -23,6 +24,9 @@ android {
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.noteday.app"
+        // The visible name lives only in tauri.conf.json.
+        val config = JsonSlurper().parse(file("../../../tauri.conf.json")) as Map<*, *>
+        resValue("string", "app_name", "\"${config["productName"]}\"")
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -59,6 +63,7 @@ android {
     }
     buildFeatures {
         buildConfig = true
+        resValues = true
     }
 }
 

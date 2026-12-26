@@ -12,9 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "NoteDay",
-        "width": 800,
-        "height": 600
+        "width": 1200,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 480,
+        "dragDropEnabled": false
       }
     ],
     "security": {

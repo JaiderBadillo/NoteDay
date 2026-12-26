@@ -1,3 +1,4 @@
+import "./theme.ts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 // Sample tasks for the technical test; the Android widget has the same ones in TaskWidget.kt.
