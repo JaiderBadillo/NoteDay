@@ -1,4 +1,4 @@
-package com.noteday.app
+package com.ornoteday.app
 
 import android.content.Context
 import androidx.compose.runtime.Composable

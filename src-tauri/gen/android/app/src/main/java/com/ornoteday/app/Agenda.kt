@@ -1,4 +1,4 @@
-package com.noteday.app
+package com.ornoteday.app
 
 import android.annotation.SuppressLint
 import android.app.AlarmManager

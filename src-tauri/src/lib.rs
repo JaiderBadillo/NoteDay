@@ -1,5 +1,7 @@
 #[cfg(windows)]
 mod notices;
+#[cfg(windows)]
+mod old_name;
 
 #[cfg(desktop)]
 use tauri::Manager;
@@ -33,6 +35,15 @@ pub fn run() {
             kind: MigrationKind::Up,
         },
     ];
+
+    let context = tauri::generate_context!();
+    // Before anything opens the new folder.
+    #[cfg(windows)]
+    if let (Some(roaming), Some(local)) = (std::env::var_os("APPDATA"), std::env::var_os("LOCALAPPDATA"))
+        && let Err(e) = old_name::bring_data(roaming.as_ref(), local.as_ref(), &context.config().identifier)
+    {
+        eprintln!("the data of the old name was not copied: {e}");
+    }
 
     let builder = tauri::Builder::default();
     // First, so that a link from an email reaches the window that is already open.
@@ -93,6 +104,6 @@ pub fn run() {
         });
 
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

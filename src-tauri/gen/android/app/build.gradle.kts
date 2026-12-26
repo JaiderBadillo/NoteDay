@@ -20,10 +20,10 @@ android {
     compileSdk {
         version = release(36) { minorApiLevel = 1 }
     }
-    namespace = "com.noteday.app"
+    namespace = "com.ornoteday.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.noteday.app"
+        applicationId = "com.ornoteday.app"
         // The visible name lives only in tauri.conf.json.
         val config = JsonSlurper().parse(file("../../../tauri.conf.json")) as Map<*, *>
         resValue("string", "app_name", "\"${config["productName"]}\"")

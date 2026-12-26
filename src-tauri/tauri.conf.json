@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "NoteDay",
+  "productName": "OrNoteDay",
   "version": "0.1.0",
-  "identifier": "com.noteday.app",
+  "identifier": "com.ornoteday.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -55,13 +55,13 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "com.noteday.app"
+          "com.ornoteday.app"
         ]
       },
       "mobile": [
         {
           "scheme": [
-            "com.noteday.app"
+            "com.ornoteday.app"
           ],
           "appLink": false
         }

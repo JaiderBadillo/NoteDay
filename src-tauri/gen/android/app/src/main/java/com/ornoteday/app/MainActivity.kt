@@ -1,4 +1,4 @@
-package com.noteday.app
+package com.ornoteday.app
 
 import android.Manifest
 import android.content.Context
