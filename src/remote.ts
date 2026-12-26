@@ -11,7 +11,7 @@ export const supabase = url && key ? createClient(url, key, { auth: { flowType: 
 const BUCKET = "note-images";
 const PAGE = 1000; // The most rows Supabase returns at once.
 
-/** True while the folders migration has not been run in Supabase. */
+/** True while a migration has not been run in Supabase. */
 export const isOldSchema = (error: unknown) => ["PGRST205", "PGRST204", "42703", "42P01"].includes((error as { code?: string })?.code ?? "");
 
 export function remoteFor(client: SupabaseClient, uid: string): Remote {
@@ -32,7 +32,9 @@ export function remoteFor(client: SupabaseClient, uid: string): Remote {
       if (error) throw error;
       return (data as unknown as Row[]).map((row) => {
         // Postgres writes dates its own way; the merge compares them as text.
-        for (const f of ["trashed_at", "deleted_at"]) if (row[f]) row[f] = new Date(row[f] as string).toISOString();
+        for (const f of ["trashed_at", "deleted_at", "done_at"]) if (row[f]) row[f] = new Date(row[f] as string).toISOString();
+        // SQLite has no booleans.
+        for (const f in row) if (typeof row[f] === "boolean") row[f] = Number(row[f]);
         return row;
       });
     },

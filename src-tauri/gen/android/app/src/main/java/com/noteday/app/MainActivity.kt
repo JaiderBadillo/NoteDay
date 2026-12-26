@@ -1,11 +1,18 @@
 package com.noteday.app
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,6 +33,13 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(ThemeBridge(), "AndroidTheme")
+    webView.addJavascriptInterface(AgendaBridge(), "AndroidAgenda")
+  }
+
+  override fun onResume() {
+    super.onResume()
+    // The app now shows what they announced.
+    NotificationManagerCompat.from(this).cancelAll()
   }
 
   /** The app has its own theme, so the system bars follow it and not the phone's setting. */
@@ -40,5 +54,36 @@ class MainActivity : TauriActivity() {
   private inner class ThemeBridge {
     @JavascriptInterface
     fun setDark(dark: Boolean) = runOnUiThread { this@MainActivity.setDark(dark) }
+  }
+
+  /** src/native.ts */
+  private inner class AgendaBridge {
+    @JavascriptInterface
+    fun save(snapshot: String, handled: String) = Agenda.save(applicationContext, snapshot, handled)
+
+    @JavascriptInterface
+    fun ticks() = Agenda.ticks(applicationContext)
+
+    @JavascriptInterface
+    fun allowed() = NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()
+
+    @JavascriptInterface
+    fun allow() = runOnUiThread { askForNotices() }
+  }
+
+  /** Android stops asking after two refusals; from then on only its settings can turn notices on. */
+  private fun askForNotices() {
+    val prefs = getPreferences(Context.MODE_PRIVATE)
+    if (Build.VERSION.SDK_INT >= 33) {
+      val permission = Manifest.permission.POST_NOTIFICATIONS
+      if (!prefs.getBoolean("asked", false) || shouldShowRequestPermissionRationale(permission)) {
+        prefs.edit().putBoolean("asked", true).apply()
+        return requestPermissions(arrayOf(permission), 1)
+      }
+    }
+    startActivity(
+      if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+      else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+    )
   }
 }

@@ -10,6 +10,9 @@ export function ask(options: {
   title: string;
   text?: string;
   fields?: Field[];
+  /** Controls of the caller's own, which it reads itself. */
+  content?: HTMLElement;
+  cancel?: string;
   actions: { value: string; label: string }[];
 }): Promise<{ action: string; values: Record<string, string> } | undefined> {
   const dialog = document.createElement("dialog");
@@ -34,6 +37,7 @@ export function ask(options: {
     label.append(field.label, input);
     form.append(label);
   }
+  if (options.content) form.append(options.content);
   const buttons = document.createElement("div");
   buttons.className = options.actions.length > 2 ? "menu" : "row";
   buttons.append(
@@ -42,7 +46,7 @@ export function ask(options: {
       button.className = options.actions.length > 2 || i ? "outlined" : "primary";
       return button;
     }),
-    Object.assign(document.createElement("button"), { type: "button", textContent: "Cancelar", className: "outlined", onclick: () => dialog.close("") }),
+    Object.assign(document.createElement("button"), { type: "button", textContent: options.cancel ?? "Cancelar", className: options.actions.length ? "outlined" : "primary", onclick: () => dialog.close("") }),
   );
   form.append(buttons);
   dialog.append(form);

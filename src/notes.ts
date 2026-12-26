@@ -5,13 +5,13 @@ import { createEditor, type NoteEditor } from "./editor.ts";
 import { exportFiles } from "./export.ts";
 import { bytesOf, compress } from "./images.ts";
 import type { Folder, Note, Notebook, Remote } from "./notebook.ts";
+import { isAndroid, phone } from "./platform.ts";
+import { createPlan } from "./tasks.ts";
 import { label, pathOf, search, treeRows, withDescendants } from "./tree.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const title = $<HTMLTextAreaElement>("title");
 const query = $<HTMLInputElement>("search");
-const phone = matchMedia("(max-width: 700px)");
-export const isAndroid = /Android/.test(navigator.userAgent);
 
 const FOLDER_ICON = '<svg viewBox="0 0 24 24"><path d="M3 6h6l2 3h10v11H3z"/></svg>';
 const MORE_ICON = '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>';
@@ -349,7 +349,8 @@ on("note-menu", async () => {
   if (!current || !book) return;
   await flush();
   const note = current;
-  const answer = await ask({ title: label(note), actions: [{ value: "move", label: "Mover a otra carpeta" }, { value: "trash", label: "Enviar a la papelera" }, { value: "folder", label: "Mostrar en su carpeta" }] });
+  const answer = await ask({ title: label(note), actions: [{ value: "task", label: "Crear tarea" }, { value: "move", label: "Mover a otra carpeta" }, { value: "trash", label: "Enviar a la papelera" }, { value: "folder", label: "Mostrar en su carpeta" }] });
+  if (answer?.action === "task") return createPlan(null, note);
   if (answer?.action === "move") {
     const reply = await ask({ title: "Mover nota", fields: [{ name: "to", label: "Carpeta", value: note.folder_id ?? "", options: folderOptions() }], actions: [{ value: "ok", label: "Mover" }] });
     if (!reply) return;

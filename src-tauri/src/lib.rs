@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod notices;
+
 #[cfg(desktop)]
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
@@ -15,6 +18,12 @@ pub fn run() {
             version: 2,
             description: "folders_titles_trash",
             sql: include_str!("local_2.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "agenda",
+            sql: include_str!("local_3.sql"),
             kind: MigrationKind::Up,
         },
     ];
@@ -39,6 +48,9 @@ pub fn run() {
                 .build(),
         );
 
+    #[cfg(windows)]
+    let builder = builder.invoke_handler(tauri::generate_handler![notices::schedule_notices]);
+
     #[cfg(desktop)]
     let builder = builder
         .setup(|app| {
@@ -59,7 +71,7 @@ pub fn run() {
                 tauri::WebviewUrl::App("widget.html".into()),
             )
             .title("Tareas")
-            .inner_size(260.0, 220.0)
+            .inner_size(350.0, 400.0)
             .decorations(false)
             .resizable(false)
             .always_on_top(true)

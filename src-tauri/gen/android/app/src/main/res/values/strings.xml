@@ -1,3 +1,6 @@
 <resources>
     <string name="task_widget_label">Tareas de hoy</string>
+    <string name="notices">Tareas que vencen</string>
+    <string name="see_tasks">Ver tareas</string>
+    <string name="remind_later">Recordar en 1 hora</string>
 </resources>

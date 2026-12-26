@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Notebook, type Db, type Note, type Remote, type Row, type Table } from "../src/notebook.ts";
+import { Notebook, type Db, type Note, type Remote, type Row, type Table, type Task } from "../src/notebook.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
 const schema = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
@@ -12,6 +12,7 @@ function device(prepare?: (db: DatabaseSync) => void) {
   sqlite.exec(schema("local.sql"));
   prepare?.(sqlite);
   sqlite.exec(schema("local_2.sql"));
+  sqlite.exec(schema("local_3.sql"));
   // node:sqlite binds $1 by name, the plugin by position.
   const bind = (sql: string, args: unknown[] = []) =>
     Object.fromEntries(args.map((a, i) => [`$${i + 1}`, a] as const).filter(([k]) => new RegExp(`\\${k}(?!\\d)`).test(sql))) as Record<string, string>;
@@ -28,7 +29,9 @@ function device(prepare?: (db: DatabaseSync) => void) {
 }
 
 function server() {
-  const tables: Record<Table, Map<string, Row>> = { folders: new Map(), notes: new Map() };
+  const tables: Record<Table, Map<string, Row>> = {
+    folders: new Map(), notes: new Map(), categories: new Map(), tasks: new Map(), routines: new Map(), routine_days: new Map(), settings: new Map(),
+  };
   const images = new Map<string, string>();
   const remote: Remote = {
     index: async (t) => [...tables[t].values()].map(({ id, rev }) => ({ id, rev })),
@@ -225,4 +228,45 @@ test("the first version's notes survive the upgrade on both devices", async () =
   const s2 = server();
   await c.book.sync(s2.remote);
   assert.equal(s2.tables.notes.get(UID)!.body, "sin subir\n\n![](images/f.jpg)");
+});
+
+test("tasks, routine days and settings reach the other device, each change kept", async () => {
+  const { a, b, settle } = await pair();
+  const cat = await a.book.add("categories", { name: "Casa", color: 0 });
+  const task = await a.book.add("tasks", { title: "Pagar", due_date: "2026-12-31", start_time: "10:00", category_id: cat });
+  const routine = await a.book.add("routines", { title: "Leer", repeat: "daily", weekdays: 0, starts_on: "2026-12-01" });
+  await settle();
+  // Both offline: a different field of the same row on each side.
+  await a.book.edit("tasks", task, { due_date: "2027-01-02" });
+  await b.book.edit("tasks", task, { done_at: "2026-12-26T10:00:00.000Z" });
+  // The first change of a day and of the settings, made on both.
+  await a.book.editRoutineDay(routine, "2026-12-26", { done_at: "2026-12-26T06:30:00.000Z" });
+  await b.book.editRoutineDay(routine, "2026-12-26", { moved_to: "2026-12-27", start_time: "07:00" });
+  await a.book.editSettings({ today_at: "07:15" });
+  await b.book.editSettings({ android: 0 });
+  await settle();
+  for (const { book } of [a, b]) {
+    const [t] = await book.list<Task>("tasks");
+    assert.deepEqual([t.due_date, t.done_at, t.category_id], ["2027-01-02", "2026-12-26T10:00:00.000Z", cat]);
+    const days = await book.routineDays();
+    assert.equal(days.length, 1);
+    assert.deepEqual([days[0].done_at, days[0].moved_to, days[0].start_time, days[0].skipped], ["2026-12-26T06:30:00.000Z", "2026-12-27", "07:00", 0]);
+    const s = await book.settings();
+    assert.deepEqual([s.today_at, s.android, s.tomorrow_at], ["07:15", 0, "19:00"]);
+  }
+  await b.book.remove("tasks", task);
+  await settle();
+  assert.equal((await a.book.list("tasks")).length, 0);
+});
+
+test("notes still sync while the server has no task tables", async () => {
+  const { s, a, b, id, settle } = await pair();
+  const old: Remote = { ...s.remote, index: async (t) => { if (t !== "notes" && t !== "folders") throw new Error("old schema"); return s.remote.index(t); } };
+  await a.write(id, "Título", "nuevo");
+  await a.book.add("tasks", { title: "Pagar" });
+  await assert.rejects(a.book.sync(old), /old schema/);
+  await assert.rejects(b.book.sync(old), /old schema/);
+  assert.equal((await b.find(id)).body, "nuevo");
+  await settle();
+  assert.equal((await b.book.list("tasks")).length, 1);
 });

@@ -4,5 +4,5 @@
   "description": "Ventana flotante de tareas",
   "platforms": ["windows"],
   "windows": ["widget"],
-  "permissions": ["core:window:allow-hide", "core:window:allow-start-dragging"]
+  "permissions": ["core:event:default", "core:window:allow-hide", "core:window:allow-start-dragging"]
 }

@@ -6,16 +6,18 @@
     <link rel="stylesheet" href="/src/styles.css" />
     <title>%VITE_APP_NAME%</title>
   </head>
-  <body data-view="list">
+  <body data-view="list" data-section="notas">
     <div id="start" hidden></div>
 
     <div id="app" hidden>
       <nav aria-label="Secciones">
-        <button type="button" aria-current="page"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z" /><path d="M9 11h6M9 15h6" /></svg>Notas</button>
+        <button type="button" data-go="notas" aria-current="page"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z" /><path d="M9 11h6M9 15h6" /></svg>Notas</button>
+        <button type="button" data-go="tareas"><svg viewBox="0 0 24 24"><path d="M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.500M4 19l1.500 1.500L8 18M12 6.500h8M12 13h8M12 19.500h8" /></svg>Tareas</button>
+        <button type="button" data-go="agenda"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" /></svg>Agenda</button>
         <button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg><span></span></button>
       </nav>
 
-      <aside aria-label="Carpetas">
+      <aside aria-label="Carpetas" data-in="notas">
         <header>
           <h1>Notas</h1>
           <button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg></button>
@@ -25,7 +27,7 @@
           <input id="search" type="search" aria-label="Buscar notas" placeholder="Buscar notas" />
         </label>
         <div class="actions">
-          <button id="new-note" type="button" class="primary" aria-label="Nota nueva"><span>Nota nueva</span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+          <button id="new-note" type="button" class="primary fab" aria-label="Nota nueva"><span>Nota nueva</span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
           <button id="new-folder" type="button" class="outlined">Carpeta</button>
         </div>
         <div id="tree"></div>
@@ -38,7 +40,7 @@
         </footer>
       </aside>
 
-      <section id="pane" aria-label="Nota">
+      <section id="pane" aria-label="Nota" data-in="notas">
         <p id="nothing">Elige una nota o crea una nueva.</p>
         <article id="note" hidden>
           <button id="back" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>Todas las notas</button>
@@ -55,6 +57,52 @@
           <div id="body"></div>
         </article>
       </section>
+
+      <div id="tasks" class="screen" data-in="tareas" hidden>
+        <aside aria-label="Periodos">
+          <section id="periods"></section>
+          <section class="only-wide"><h2>Clasificaciones</h2><div id="task-categories"></div></section>
+          <section id="avisos" class="only-wide"><h2>Avisos</h2></section>
+        </aside>
+        <main>
+          <header><h1>Tareas</h1><button id="bell" type="button" class="square" aria-label="Avisos"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 1H4zM10 21h4" /></svg></button><button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg></button></header>
+          <section id="summary" aria-label="Pendiente para hoy" hidden>
+            <div></div>
+            <button id="summary-open" type="button" class="primary">Ver las de hoy</button>
+            <button id="summary-close" type="button" class="outlined">Cerrar</button>
+          </section>
+          <form id="quick" class="inline only-wide"></form>
+          <div id="groups"></div>
+        </main>
+        <button id="new-task" type="button" class="fab" aria-label="Tarea nueva"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+      </div>
+
+      <div id="agenda" class="screen" data-in="agenda" hidden>
+        <aside aria-label="Clasificaciones">
+          <section>
+            <h2>Clasificaciones</h2>
+            <div id="categories"></div>
+            <form id="new-category"><input required maxlength="60" aria-label="Nombre de la clasificación" placeholder="Otra clasificación" /><button type="submit" class="outlined">Crear</button></form>
+          </section>
+          <section><h2>Rutinas</h2><div id="routines"></div></section>
+          <section class="first"><h2>Sin fecha</h2><div id="loose"></div></section>
+        </aside>
+        <main>
+          <header>
+            <h1 id="agenda-title"></h1>
+            <button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg></button>
+            <div class="week-nav">
+              <button id="week-before" type="button" class="outlined icon" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+              <span id="week-name"></span>
+              <button id="week-today" type="button" class="outlined">Hoy</button>
+              <button id="week-after" type="button" class="outlined icon" aria-label="Semana siguiente"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+            </div>
+          </header>
+          <form id="planner" class="inline only-wide"></form>
+          <div class="scroll"><div id="week"></div></div>
+        </main>
+        <button id="new-plan" type="button" class="fab" aria-label="Tarea nueva"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
