@@ -1,0 +1,2 @@
+# sqlx guarda la suma de este archivo: un cambio de fin de linea romperia las bases ya creadas.
+src-tauri/src/local.sql text eol=lf
