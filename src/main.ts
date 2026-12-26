@@ -244,8 +244,11 @@ if (supabase) {
 
 // --- Floating tasks window (desktop only) ---
 
-const widget = await Window.getByLabel("widget");
-if (widget) {
+if (!/Android/.test(navigator.userAgent)) {
   $("show-widget").hidden = false;
-  $("show-widget").addEventListener("click", () => widget.show().catch(fail));
+  // Looked up on click: that window may not exist yet when this page loads.
+  $("show-widget").addEventListener("click", async () => {
+    const widget = await Window.getByLabel("widget");
+    await widget?.show().catch(fail);
+  });
 }
