@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Tareas</title>
+  </head>
+  <body class="widget">
+    <header data-tauri-drag-region>
+      <strong data-tauri-drag-region>Tareas de hoy</strong>
+      <button id="hide" type="button" aria-label="Ocultar tareas">×</button>
+    </header>
+    <ul id="tasks"></ul>
+    <script type="module" src="/src/widget.ts"></script>
+  </body>
+</html>
