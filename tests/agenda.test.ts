@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, dayOf, itemsBetween, moment, notices, occurs, repeatText, snapshot, taskGroups, timeText, weekday, weekTitle, type Plan } from "../src/agenda.ts";
+import { addDays, dayOf, itemsBetween, moment, notices, occurs, reminders, repeatText, snapshot, taskGroups, timeText, weekday, weekTitle, type Plan } from "../src/agenda.ts";
 import { DEFAULT_SETTINGS, type Routine, type RoutineDay, type Task } from "../src/notebook.ts";
 
 const task = (title: string, due_date: string | null, more: Partial<Task> = {}): Task =>
@@ -78,6 +78,8 @@ test("notices: one per time, grouped, only for open tasks, never for routines", 
     ["hoy-2026-12-27", new Date(2026, 11, 27, 8).getTime(), "2 tareas vencen hoy", "b, a"],
   ]);
   assert.deepEqual(notices(tasks, { ...DEFAULT_SETTINGS, tomorrow: 0, today_at: "13:30" }, now).map((n) => n.tag), ["hoy-2026-12-26", "hoy-2026-12-27"]);
+  assert.deepEqual(reminders(tasks, DEFAULT_SETTINGS, now).map((n) => n.tag), ["hoy-2026-12-26", "man-2026-12-27"]);
+  assert.deepEqual(reminders(tasks.map((t) => ({ ...t, done_at: "x" })), DEFAULT_SETTINGS, now), []);
   const many = notices(["1", "2", "3", "4", "5", "6"].map((t) => task(t, "2026-12-27")), DEFAULT_SETTINGS, now)[0];
   assert.equal(many.body, "1, 2, 3, 4 y 2 más");
 });

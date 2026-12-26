@@ -178,6 +178,12 @@ export function notices(tasks: Task[], s: Settings, now: Date): Notice[] {
     .sort((a, b) => a.at - b.at);
 }
 
+/** What a reminder asked for earlier can still say now: nothing if those tasks are done. */
+export function reminders(tasks: Task[], s: Settings, now: Date): Omit<Notice, "at">[] {
+  const today = dayOf(now);
+  return [s.today && noticeFor(tasks, "hoy", today), s.tomorrow && noticeFor(tasks, "man", addDays(today, 1))].filter((n) => !!n);
+}
+
 export interface Snapshot {
   dark: boolean;
   /** Notice times of this device, or null when that notice is off. */

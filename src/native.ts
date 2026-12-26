@@ -32,10 +32,10 @@ export function pendingTicks(): Tick[] {
 }
 
 /** Gives the widget and the notices what they need while this window or the whole app is closed. */
-export async function publish(snapshot: Snapshot, notices: Notice[], handled: Tick[]): Promise<{ shown: string[] }> {
+export async function publish(snapshot: Snapshot, notices: Notice[], reminders: Omit<Notice, "at">[], handled: Tick[]): Promise<{ shown: string[] }> {
   ticks = ticks.filter((t) => !handled.includes(t));
   last = snapshot;
-  const json = JSON.stringify([snapshot, notices]);
+  const json = JSON.stringify([snapshot, notices, reminders]);
   if (json === sent && !handled.length) return { shown: [] };
   if (android) {
     android.save(JSON.stringify(snapshot), JSON.stringify(handled));
@@ -43,7 +43,7 @@ export async function publish(snapshot: Snapshot, notices: Notice[], handled: Ti
     return { shown: [] };
   }
   await emitTo("widget", "agenda", snapshot);
-  const answer = await invoke<{ allowed: boolean; shown: string[] }>("schedule_notices", { notices });
+  const answer = await invoke<{ allowed: boolean; shown: string[] }>("schedule_notices", { notices, reminders });
   sent = json;
   allowed = answer.allowed;
   return answer;

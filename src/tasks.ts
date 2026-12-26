@@ -1,5 +1,5 @@
 import {
-  addDays, dayNumber, dayOf, DAYS, itemsBetween, longDay, moment, monday, noticeFor, notices, repeatText, snapshot, taskGroups, timeText, undated, weekTitle,
+  addDays, dayNumber, dayOf, DAYS, itemsBetween, longDay, moment, monday, noticeFor, notices, reminders, repeatText, snapshot, taskGroups, timeText, undated, weekTitle,
   type Item, type Notice, type Plan, type View,
 } from "./agenda.ts";
 import { ask } from "./ask.ts";
@@ -83,7 +83,7 @@ export async function closeAgenda() {
   categories = [];
   settings = DEFAULT_SETTINGS;
   draw();
-  await publish({ ...EMPTY, dark: isDark() }, [], []);
+  await publish({ ...EMPTY, dark: isDark() }, [], [], []);
 }
 
 const isDark = () => document.documentElement.dataset.theme !== "dia";
@@ -126,6 +126,7 @@ async function readAll(): Promise<string[]> {
   const { shown } = await publish(
     { dark: isDark(), hoy: on && settings.today ? settings.today_at : null, man: on && settings.tomorrow ? settings.tomorrow_at : null, days: snapshot(plan, categories, today) },
     on ? notices(plan.tasks, settings, now) : [],
+    on ? reminders(plan.tasks, settings, now) : [],
     ticks,
   );
   paintNotices();
