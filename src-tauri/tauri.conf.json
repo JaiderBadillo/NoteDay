@@ -42,5 +42,22 @@
     "android": {
       "minSdkVersion": 24
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "com.noteday.app"
+        ]
+      },
+      "mobile": [
+        {
+          "scheme": [
+            "com.noteday.app"
+          ],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

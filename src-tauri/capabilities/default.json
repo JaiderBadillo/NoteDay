@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Ventana principal",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-show", "dialog:allow-open", "dialog:allow-save", "fs:allow-mkdir", "fs:allow-write-file", "fs:allow-write-text-file", "opener:default", "sql:default", "sql:allow-execute"]
+  "permissions": ["core:default", "core:window:allow-show", "deep-link:default", "dialog:allow-open", "dialog:allow-save", "fs:allow-mkdir", "fs:allow-write-file", "fs:allow-write-text-file", "opener:default", "sql:default", "sql:allow-execute"]
 }

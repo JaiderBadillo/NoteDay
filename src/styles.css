@@ -27,8 +27,7 @@ svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; s
 .outlined { border-color: var(--line); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* Account and dialogs */
-#account { max-width: 26rem; margin: auto; padding: 48px 20px; }
+/* Forms and dialogs */
 form { display: grid; gap: 16px; }
 form label { display: grid; gap: 6px; font-weight: 600; }
 form input, form select { min-height: 46px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); width: 100%; font-weight: 400; }

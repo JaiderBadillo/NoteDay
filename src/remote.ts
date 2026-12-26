@@ -6,7 +6,7 @@ const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 /** Undefined when the build had no .env: the notes then stay on this device only. */
-export const supabase = url && key ? createClient(url, key) : undefined;
+export const supabase = url && key ? createClient(url, key, { auth: { flowType: "pkce", detectSessionInUrl: false } }) : undefined;
 
 const BUCKET = "note-images";
 const PAGE = 1000; // The most rows Supabase returns at once.

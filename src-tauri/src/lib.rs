@@ -19,7 +19,17 @@ pub fn run() {
         },
     ];
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, so that a link from an email reaches the window that is already open.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -36,6 +46,12 @@ pub fn run() {
                 (app.get_webview_window("main"), &app.config().product_name)
             {
                 window.set_title(name)?;
+            }
+            // The app also works without its installer, which would register the links.
+            #[cfg(windows)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().register_all()?;
             }
             tauri::WebviewWindowBuilder::new(
                 app,

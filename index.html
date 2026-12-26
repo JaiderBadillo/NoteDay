@@ -7,18 +7,7 @@
     <title>%VITE_APP_NAME%</title>
   </head>
   <body data-view="list">
-    <main id="account" hidden>
-      <h1>%VITE_APP_NAME%</h1>
-      <form id="login">
-        <label>Correo <input name="email" type="email" autocomplete="email" required /></label>
-        <label>Contraseña <input name="password" type="password" autocomplete="current-password" minlength="6" required /></label>
-        <div class="row">
-          <button type="submit" class="primary">Iniciar sesión</button>
-          <button type="submit" class="outlined" value="signup">Crear cuenta</button>
-        </div>
-      </form>
-      <p id="account-status" role="status"></p>
-    </main>
+    <div id="start" hidden></div>
 
     <div id="app" hidden>
       <nav aria-label="Secciones">

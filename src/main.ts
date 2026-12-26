@@ -5,19 +5,15 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { Notebook, type Remote } from "./notebook.ts";
 import { closeNotebook, fail, flush, isAndroid, onReplaced, openNotebook, refresh, status } from "./notes.ts";
 import { isOldSchema, remoteFor, supabase } from "./remote.ts";
+import { createStart } from "./start.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const login = $<HTMLFormElement>("login");
 const LAST_USER = "last-user";
 const db = await Database.load("sqlite:noteday.db");
 
 let book: Notebook | undefined;
 let remote: Remote | undefined;
 let channel: RealtimeChannel | undefined;
-
-function accountStatus(text: string) {
-  $("account-status").textContent = text;
-}
 
 // --- Sync ---
 
@@ -70,7 +66,7 @@ async function open(uid: string) {
   book = new Notebook(db as never, uid, onReplaced);
   remote = supabase && remoteFor(supabase, uid);
   await openNotebook(book, remote, scheduleSync);
-  $("account").hidden = true;
+  start?.hide();
   $("app").hidden = false;
   if (!supabase) return status("Supabase sin configurar: las notas solo se guardan en este dispositivo.");
   $("logout").hidden = false;
@@ -88,33 +84,7 @@ async function close() {
   await closeNotebook();
   book = remote = channel = undefined;
   $("app").hidden = true;
-  $("account").hidden = false;
 }
-
-const MESSAGES: Record<string, string> = {
-  invalid_credentials: "Correo o contraseña incorrectos.",
-  user_already_exists: "Ya existe una cuenta con ese correo.",
-  email_exists: "Ya existe una cuenta con ese correo.",
-  email_not_confirmed: "Confirma tu cuenta con el enlace que te enviamos por correo.",
-  weak_password: "La contraseña es demasiado débil.",
-  over_email_send_rate_limit: "Se enviaron demasiados correos. Espera un rato e inténtalo de nuevo.",
-};
-
-login.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!supabase) return;
-  const fields = new FormData(login);
-  const credentials = { email: String(fields.get("email")), password: String(fields.get("password")) };
-  const signup = (event.submitter as HTMLButtonElement | null)?.value === "signup";
-  accountStatus("Conectando…");
-  const { data, error } = signup ? await supabase.auth.signUp(credentials) : await supabase.auth.signInWithPassword(credentials);
-  if (error) accountStatus(MESSAGES[error.code ?? ""] ?? `No se pudo conectar: ${error.message}`);
-  else if (!data.session) accountStatus("Te enviamos un correo. Abre el enlace para confirmar la cuenta y luego inicia sesión.");
-  else {
-    login.reset();
-    accountStatus("");
-  }
-});
 
 $("logout").addEventListener("click", async () => {
   await flush().catch(fail);
@@ -122,23 +92,32 @@ $("logout").addEventListener("click", async () => {
   if (error) fail(error);
 });
 
-if (supabase) {
+let uid: string | undefined;
+const start = supabase && createStart($("start"), supabase, () => uid && open(uid).catch(fail));
+
+if (supabase && start) {
   supabase.auth.onAuthStateChange((event, session) => {
     // Supabase calls made inside this callback would deadlock, so leave it first.
-    setTimeout(() => {
-      if (session) {
-        localStorage.setItem(LAST_USER, session.user.id);
-        open(session.user.id).catch(fail);
+    setTimeout(async () => {
+      uid = session?.user.id;
+      if (uid) localStorage.setItem(LAST_USER, uid);
+      if (event === "PASSWORD_RECOVERY") {
+        await close().catch(fail);
+        start.show("nueva");
       } else if (event === "SIGNED_OUT") {
         localStorage.removeItem(LAST_USER);
-        close().catch(fail);
-      }
+        await close().catch(fail);
+        start.show("inicio");
+      } else if (uid && start.visible && event !== "INITIAL_SESSION") {
+        if (event === "SIGNED_IN") start.signedIn();
+      } else if (uid) open(uid).catch(fail);
     });
   });
   // An expired session cannot be renewed offline; the notes must still open.
   const lastUser = localStorage.getItem(LAST_USER);
   if (lastUser) open(lastUser).catch(fail);
-  else $("account").hidden = false;
+  else start.show("inicio");
+  start.listen().catch(fail);
 } else {
   open("local").catch(fail);
 }

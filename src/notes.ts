@@ -336,8 +336,9 @@ title.addEventListener("input", () => {
   fitTitle();
   touch();
 });
-title.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.isComposing) return;
+// Not keydown: Android marks its Enter as part of a word being composed.
+title.addEventListener("beforeinput", (event) => {
+  if (event.inputType !== "insertLineBreak") return;
   event.preventDefault();
   editor?.focus();
 });
