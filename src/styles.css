@@ -263,8 +263,10 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 .cerca .hint, .hint.cerca { color: var(--warn); font-weight: 600; }
 .pasado .hint, .hint.pasado { color: var(--bad); font-weight: 600; }
 
-#money #money-total { font-size: 16px; font-weight: 400; color: var(--soft); }
-#money-total b { display: block; font-size: 56px; line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); overflow-wrap: anywhere; }
+#money #money-total :is(h2, p) { font-size: 16px; font-weight: 400; color: var(--soft); }
+#money-total > div { display: flex; align-items: center; gap: 14px; }
+#hide-balances { flex: none; width: 44px; height: 44px; padding: 10px 0 0; border-radius: 12px; background: var(--raise); font-size: 30px; font-weight: 700; line-height: 1; }
+#money-total b { min-width: 0; font-size: 56px; line-height: 1.05; font-weight: 700; letter-spacing: -0.03em; color: var(--ink); overflow-wrap: anywhere; }
 #accounts { display: flex; flex-wrap: wrap; gap: 8px; }
 .account { position: relative; flex: 1 1 220px; display: flex; }
 .account > button:first-child { flex: 1; min-height: 60px; border: 2px solid transparent; border-radius: 12px; background: var(--raise); padding: 10px 46px 10px 16px; text-align: left; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; overflow-wrap: anywhere; }
@@ -274,9 +276,28 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 .account .more { position: absolute; right: 4px; top: 8px; width: 40px; height: 44px; }
 .month { border-top: 1px solid var(--line); padding-top: 28px; }
 #money .month h2 { font-size: 28px; letter-spacing: -0.02em; }
-#month-totals { margin: 0; display: flex; flex-wrap: wrap; gap: 14px 40px; }
-#month-totals dt { color: var(--soft); }
-#month-totals dd { margin: 0; font-size: 22px; font-weight: 600; }
+#money #units { align-self: flex-start; max-width: 100%; }
+#shortcuts [aria-pressed="true"] { border-color: var(--ink); background: var(--raise); }
+#range { grid-template-columns: repeat(auto-fit, minmax(150px, 220px)); gap: 12px; }
+.filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; align-items: end; }
+.filters label { display: grid; gap: 6px; min-width: 0; font-weight: 600; }
+.filters :is(input:not([type="checkbox"]), select), #money .filters summary, dialog .filters summary { min-height: 46px; min-width: 0; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); font-weight: 400; }
+.picker { position: relative; }
+#money .filters summary, dialog .filters summary { display: flex; align-items: center; justify-content: space-between; font-weight: 600; cursor: pointer; }
+.picker summary::after { content: ""; width: 8px; height: 8px; border: solid; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.options { display: grid; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+#filter-bar .options { position: absolute; z-index: 3; top: 100%; left: 0; margin-top: 4px; width: max(100%, 240px); max-height: 340px; overflow-y: auto; box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.options label { display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 400; overflow-wrap: anywhere; }
+.options input { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: var(--ink); }
+.options strong { margin-top: 8px; font-size: 14px; color: var(--soft); }
+#active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 44px; }
+#active-filters span { color: var(--soft); }
+.applied { min-height: 40px; max-width: 100%; padding: 0 14px; border-radius: 20px; background: var(--raise); font-weight: 600; display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; overflow-wrap: anywhere; text-align: left; }
+.applied svg { width: 14px; height: 14px; stroke-width: 2.6; }
+#open-filters { display: none; }
+#period-totals { margin: 0; display: flex; flex-wrap: wrap; gap: 14px 40px; }
+#period-totals dt { color: var(--soft); }
+#period-totals dd { margin: 0; font-size: 22px; font-weight: 600; }
 #limits .title:last-child { flex-wrap: nowrap; }
 #limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px 48px; }
 .meter { height: 12px; margin-top: 6px; border-radius: 6px; background: var(--raise); overflow: hidden; }
@@ -298,18 +319,21 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; }
 .legend .out { margin-left: 8px; }
 .in { background: var(--in); } .out { background: var(--out); }
-#months { position: relative; padding-left: 58px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#months { position: relative; padding-left: 58px; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); }
 #months .scale { position: absolute; left: 0; right: 0; top: 8px; height: 160px; }
 #months .scale span { position: absolute; left: 0; right: 0; height: 0; font-size: 13px; line-height: 0; color: var(--soft); }
 #months .scale span::after { content: ""; position: absolute; left: 52px; right: 0; border-bottom: 1px solid var(--raise); }
 #months button { position: relative; padding: 8px 0 0; display: flex; flex-direction: column; align-items: center; }
 #months .pair { height: 160px; display: flex; align-items: flex-end; gap: 2px; }
-#months .pair i { width: 14px; border-radius: 4px 4px 0 0; }
+#months .pair { justify-content: center; width: 100%; }
+#months .pair i { flex: 0 1 14px; border-radius: 4px 4px 0 0; }
 #months .name { margin-top: 6px; padding: 4px 8px; border-radius: 8px; font-size: 14px; }
 #months button:hover .name, #months [aria-pressed="true"] .name { background: var(--raise); }
 #months [aria-pressed="true"] .name { font-weight: 700; }
 #months .tip { top: 0; right: auto; left: 0; }
-#months button:nth-child(n + 5) .tip { left: auto; right: 0; }
+#months.many .name { padding: 4px 0; font-size: 12px; }
+#months > p { grid-column: 1 / -1; margin-left: -58px; }
+#months .end .tip { left: auto; right: 0; }
 #money summary { min-height: 44px; display: list-item; align-content: center; font-weight: 600; cursor: pointer; }
 
 #money table { width: 100%; border-collapse: collapse; }
@@ -320,9 +344,7 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 #money .chip { display: inline-block; max-width: none; }
 #list-view, #category-view { display: grid; gap: 14px; justify-items: start; }
 #list-view > *, #category-view > * { min-width: 0; }
-#filters, #movements { width: 100%; }
-#filters form { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); padding: 8px 0; }
-#filters :is(input, select) { min-width: 0; }
+#movements { width: 100%; }
 #movements { overflow-x: auto; }
 .ledger { min-width: 620px; }
 .ledger thead button { min-height: 44px; padding: 0; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
@@ -415,8 +437,15 @@ dialog .fields input, dialog .fields select { min-width: 0; }
   .account .more { margin: 0; }
   #money .month { border: 0; padding: 0; }
   #money .month h2 { font-size: 24px; }
-  #month-totals { gap: 12px 28px; }
+  #period-totals { gap: 12px 28px; }
   #money .title > .tabs { flex: 1 1 100%; }
+  #money #units { align-self: stretch; }
+  #units button { padding: 0 4px; flex: 1 0 auto; font-size: 15px; }
+  #shortcuts { flex-wrap: nowrap; overflow-x: auto; margin: 0 -20px; padding: 3px 20px; scrollbar-width: none; }
+  #shortcuts button { flex: none; }
+  #filter-bar { display: none; }
+  #open-filters { display: block; }
+  #range { grid-template-columns: 1fr 1fr; }
   dialog { width: 100%; max-width: 100%; max-height: 100%; margin-bottom: 0; border: 0; border-radius: 22px 22px 0 0; padding: 20px 20px 32px; }
   .ProseMirror h2 { font-size: 20px; }
   .ProseMirror ul[data-type="taskList"] li { padding: 11px 0; }

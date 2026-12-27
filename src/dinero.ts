@@ -1,12 +1,14 @@
+import { invoke } from "@tauri-apps/api/core";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { dayOf } from "./agenda.ts";
 import { ask } from "./ask.ts";
 import { $, COLORS, el, fail, fill, freeColor, icon, labelled, more, pressed, run, status } from "./dom.ts";
+import { fileName } from "./export.ts";
 import {
-  addMonths, balance, categoryKey, chartScale, inUse, lastDay, limitHint, limitState, monthOf, monthTitle, monthTotals, movementRows, movementsCsv, pesos, readPesos,
-  shortDay, shortMonth, shortPesos, signed, sixMonths, spentIn,
-  type CategoryTotal, type Column, type Filter, type Ledger,
+  balance, buckets, chartScale, END, inside, inUse, lastMonths, limitHint, limitState, matching, monthlyAverage, monthOf, monthTitle, movementRows, movementsCsv, movePeriod, NAMES,
+  NO_FILTER, NONE, periodAt, periodTitle, pesos, previousPeriod, readPesos, shortDay, shortMonth, shortPesos, signed, spentIn, totals, workbook,
+  type CategoryTotal, type Column, type Filter, type Ledger, type Period, type Unit,
 } from "./money.ts";
 import type { Account, MoneyCategory, Movement, Notebook } from "./notebook.ts";
 import { phone } from "./platform.ts";
@@ -15,33 +17,48 @@ const WARNING = icon("M12 4L2.5 20h19zM12 10v4M12 17v.1");
 const EMPTY: Ledger = { accounts: [], categories: [], movements: [] };
 const COLUMNS: [Column, string][] = [["day", "Fecha"], ["detail", "Detalle"], ["category", "Categoría"], ["account", "Cuenta"], ["amount", "Valor"]];
 const KINDS = [["gasto", "Gasto"], ["ingreso", "Ingreso"], ["traslado", "Traslado"]] as const;
+const UNITS: [Unit, string][] = [["mes", "Mes"], ["año", "Año"], ["todo", "Todo"], ["otro", "Personalizado"]];
 const CHART_HEIGHT = 160;
+/** Rows drawn at once: thousands of them would make every tap slow. */
+const PAGE = 200;
+const LAST_PERIOD = "money-period";
+const HIDDEN = "money-hidden";
 
 let book: Notebook | undefined;
 let changed = () => {};
 let ledger = EMPTY;
 let today = dayOf(new Date());
-let month = monthOf(today);
-let filter = wholeMonth();
+let period = periodAt("mes", today);
+/** Its dates stay open: the period has them. */
+let filter = NO_FILTER;
+let page = PAGE;
+/** Of this device only, and read before anything is drawn. */
+let hidden = localStorage.getItem(HIDDEN) !== null;
 let sort: { by: Column; up: boolean } = { by: "day", up: false };
 let view: "list" | "categories" = "list";
 let drawn = "";
 
-function wholeMonth(): Filter {
-  return { from: `${month}-01`, to: lastDay(month), text: "", category: "", account: "", min: null, max: null };
-}
 const categoryOf = (id: string | null) => ledger.categories.find((c) => c.id === id);
 const nameOf = (id: string | null) => categoryOf(id)?.name ?? "Sin categoría";
 const byName = <T extends { name: string }>(list: T[]) => list.sort((a, b) => a.name.localeCompare(b.name, "es"));
 const liveCategories = (kind: Movement["kind"]) => byName(ledger.categories.filter((c) => c.kind === kind && !c.deleted_at));
+
+/** What an account has. Hidden, it shows neither its length nor its sign. */
+const secret = (n: number) => (hidden ? "$ *****" : pesos(n));
+$("hide-balances").addEventListener("click", () => {
+  hidden = !hidden;
+  if (hidden) localStorage.setItem(HIDDEN, "");
+  else localStorage.removeItem(HIDDEN);
+  draw();
+});
 
 // --- Data ---
 
 export async function openMoney(notebook: Notebook, onChanged: () => void) {
   book = notebook;
   changed = onChanged;
-  month = monthOf(today);
-  filter = wholeMonth();
+  period = savedPeriod();
+  filter = NO_FILTER;
   await notebook.addFirstCategories();
   await refreshMoney();
 }
@@ -61,7 +78,7 @@ export async function refreshMoney() {
   const now = dayOf(new Date());
   if (now !== today) {
     register.newDay(today, now);
-    if (month === monthOf(today) && monthOf(now) !== month) setMonth(monthOf(now));
+    if ((period.unit === "mes" || period.unit === "año") && period.from === periodAt(period.unit, today).from) period = periodAt(period.unit, now);
     today = now;
   }
   ledger = next;
@@ -192,12 +209,11 @@ function movementFields(old?: Movement) {
 }
 
 async function addMovement(fields: Partial<Movement>) {
-  await book?.add("movements", fields);
-  // So that the new one is in the list.
-  setMonth(monthOf(fields.day!));
-  filter = wholeMonth();
-  drawn = "";
+  const id = await book?.add("movements", fields);
   await edited();
+  // So that the new one is in the list.
+  if (!inside(period, fields.day!)) setPeriod(periodAt("mes", fields.day!));
+  if (!matching(ledger, filter).some((m) => m.id === id)) setFilter(NO_FILTER);
 }
 
 const register = movementFields();
@@ -233,7 +249,7 @@ async function editMovement(movement: Movement) {
 
 async function editAccount(account?: Account) {
   const name = el("input", { required: true, maxLength: 60, placeholder: "Daviplata, ahorros", value: account?.name ?? "" });
-  const opening = moneyInput(account?.opening ?? null, { negative: true });
+  const opening = moneyInput(account && !hidden ? account.opening : null, { negative: true, ...(account && hidden ? { placeholder: secret(0) } : {}) });
   const answer = await ask({
     title: account ? account.name : "Agregar cuenta",
     content: el("div", { className: "movement" }, wrap("Nombre", name), wrap(account ? "Saldo inicial, antes de sus movimientos" : "Cuánto tiene hoy", opening.input)),
@@ -244,13 +260,13 @@ async function editAccount(account?: Account) {
   if (!answer || !book) return;
   if (answer.action === "adjust") return adjust(account!);
   if (answer.action === "ok") {
-    const fields = { name: name.value.trim(), opening: opening.read() ?? 0 };
+    const fields = { name: name.value.trim(), opening: opening.read() ?? (hidden && account ? account.opening : 0) };
     if (!fields.name) return;
     if (account) await book.edit("accounts", account.id, fields);
     else await book.add("accounts", fields);
   } else {
     const left = balance(account!, ledger.movements, today);
-    const money = left ? ` Tiene ${pesos(left)}, que dejan de contar en el total. Si los pasaste a otra cuenta, registra antes el traslado.` : "";
+    const money = left || hidden ? ` Tiene ${secret(left)}, que dejan de contar en el total. Si los pasaste a otra cuenta, registra antes el traslado.` : "";
     const archive = answer.action === "archive";
     const sure = await ask({
       title: `¿${archive ? "Archivar" : "Eliminar"} ${account!.name}?`,
@@ -260,7 +276,7 @@ async function editAccount(account?: Account) {
     if (!sure) return;
     if (archive) await book.edit("accounts", account!.id, { archived_at: new Date().toISOString() });
     else await book.remove("accounts", account!.id);
-    if (filter.account === account!.id) filter.account = "";
+    filter = { ...filter, accounts: filter.accounts.filter((id) => id !== account!.id) };
     drawn = "";
   }
   await edited();
@@ -272,7 +288,7 @@ async function adjust(account: Account) {
   const real = moneyInput(null, { negative: true, required: true });
   const answer = await ask({
     title: `Ajustar ${account.name}`,
-    text: `Según tus movimientos tiene ${pesos(now)}. La diferencia queda como un ajuste, que no cuenta como ingreso ni como gasto.`,
+    text: `Según tus movimientos tiene ${secret(now)}. La diferencia queda como un ajuste, que no cuenta como ingreso ni como gasto.`,
     content: el("div", { className: "movement" }, wrap("Cuánto tiene en realidad", real.input)),
     actions: [{ value: "ok", label: "Ajustar" }],
   });
@@ -284,7 +300,7 @@ async function adjust(account: Account) {
 $("new-account").addEventListener("click", run(() => editAccount()));
 $("archived").addEventListener("click", run(async () => {
   const list = byName(ledger.accounts.filter((a) => a.archived_at && !a.deleted_at));
-  const answer = await ask({ title: "Cuentas archivadas", text: "Elige la que quieras volver a usar.", actions: list.map((a) => ({ value: a.id, label: `${a.name}, ${pesos(balance(a, ledger.movements, today))}` })) });
+  const answer = await ask({ title: "Cuentas archivadas", text: "Elige la que quieras volver a usar.", actions: list.map((a) => ({ value: a.id, label: `${a.name}, ${hidden ? "saldo oculto" : pesos(balance(a, ledger.movements, today))}` })) });
   if (!answer) return;
   await book?.edit("accounts", answer.action, { archived_at: null });
   await edited();
@@ -332,54 +348,146 @@ async function editLimit(category?: MoneyCategory) {
 }
 $("new-limit").addEventListener("click", run(() => editLimit()));
 
+// --- Period ---
+
+/** Of this device only. The current month or year is kept without a date, to still be the current one later. */
+function savedPeriod(): Period {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_PERIOD) ?? "") as Period;
+    if (UNITS.some(([unit]) => unit === saved.unit)) return typeof saved.from === "string" && typeof saved.to === "string" ? { unit: saved.unit, from: saved.from, to: saved.to } : periodAt(saved.unit, today);
+  } catch {
+    // Nothing saved yet.
+  }
+  return periodAt("mes", today);
+}
+function setPeriod(next: Period) {
+  period = next;
+  page = PAGE;
+  const current = periodAt(next.unit, today);
+  localStorage.setItem(LAST_PERIOD, JSON.stringify(current.from === next.from && current.to === next.to ? { unit: next.unit } : next));
+  draw();
+}
+$("period-before").addEventListener("click", () => setPeriod(movePeriod(period, -1)));
+$("period-after").addEventListener("click", () => setPeriod(movePeriod(period, 1)));
+
+const range = { from: el("input", { type: "date", max: END }), to: el("input", { type: "date", max: END }) };
+$("range").append(wrap("Desde", range.from), wrap("Hasta", range.to));
+$("range").addEventListener("submit", (event) => event.preventDefault());
+$("range").addEventListener("change", () => setPeriod({ unit: "otro", from: range.from.value, to: range.to.value || END }));
+
+function paintPeriod() {
+  const pick = (unit: Unit) => {
+    if (unit === "otro") return setPeriod({ ...period, unit });
+    // From another year or month, stay near it.
+    setPeriod(periodAt(unit, inside(period, today) ? today : period.from || today));
+  };
+  fill($("units"), ...UNITS.map(([unit, name]) => pressed(el("button", { key: unit, onclick: () => pick(unit) }, name), period.unit === unit)));
+  $("period-name").textContent = periodTitle(period);
+  const moves = period.unit === "mes" || period.unit === "año";
+  $("period-arrows").hidden = !moves;
+  labelled($("period-before"), period.unit === "año" ? "Año anterior" : "Mes anterior");
+  labelled($("period-after"), period.unit === "año" ? "Año siguiente" : "Mes siguiente");
+  $("range").hidden = period.unit !== "otro";
+  if (range.from !== document.activeElement) range.from.value = period.from;
+  if (range.to !== document.activeElement) range.to.value = period.to === END ? "" : period.to;
+  const month = periodAt("mes", today);
+  const quick: [string, Period][] = [["Este mes", month], ["Mes pasado", movePeriod(month, -1)], ["Últimos 3 meses", lastMonths(3, today)], ["Este año", periodAt("año", today)]];
+  fill($("shortcuts"), ...quick.map(([name, p]) => pressed(el("button", { className: "outlined", key: name, onclick: () => setPeriod(p) }, name), p.unit === period.unit && p.from === period.from && p.to === period.to)));
+}
+
 // --- Filters ---
 
-function setMonth(next: string) {
-  month = next;
-  filter = { ...filter, from: `${month}-01`, to: lastDay(month), category: "" };
+function setFilter(next: Partial<Filter>) {
+  filter = { ...filter, ...next };
+  page = PAGE;
+  draw();
 }
-const showMonth = (next: string) => { setMonth(next); draw(); };
-$("month-before").addEventListener("click", () => showMonth(addMonths(month, -1)));
-$("month-after").addEventListener("click", () => showMonth(addMonths(month, 1)));
+const toggled = <T>(list: T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+
+/** A button that opens a list of boxes to tick. */
+function picker(name: string) {
+  const title = el("summary"), list = el("div", { className: "options" });
+  const node = el("details", { className: "picker" }, title, list);
+  node.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !node.open) return;
+    event.preventDefault(); // Not the sheet that may be around it.
+    node.open = false;
+    title.focus();
+  });
+  document.addEventListener("pointerdown", (event) => { if (!phone.matches && !node.contains(event.target as Node)) node.open = false; });
+  node.addEventListener("focusout", (event) => { if (!phone.matches && event.relatedTarget && !node.contains(event.relatedTarget as Node)) node.open = false; });
+  const paint = (options: { id: string; label: string; head?: string }[], chosen: string[], pick: (id: string) => void) => {
+    title.textContent = chosen.length ? `${name} (${chosen.length})` : name;
+    fill(list, ...options.flatMap((o) => [
+      ...(o.head ? [el("strong", {}, o.head)] : []),
+      el("label", {}, el("input", { type: "checkbox", key: o.id, checked: chosen.includes(o.id), onchange: () => pick(o.id) }), o.label),
+    ]), ...(options.length ? [] : [el("p", {}, "Todavía no hay.")]));
+  };
+  return { node, paint };
+}
 
 const f = {
-  text: el("input", { type: "search", placeholder: "Almuerzo" }), category: el("select"), account: el("select"),
-  from: el("input", { type: "date" }), to: el("input", { type: "date" }), min: moneyInput(null), max: moneyInput(null),
+  accounts: picker("Cuentas"), categories: picker("Categorías"), kinds: picker("Tipo"),
+  text: el("input", { type: "search", placeholder: "Almuerzo" }), min: moneyInput(null), max: moneyInput(null),
   by: el("select", {}, ...COLUMNS.flatMap(([id, name]) => [new Option(`${name}, de menor a mayor`, `${id} up`), new Option(`${name}, de mayor a menor`, `${id} down`)])),
 };
-$("filters").querySelector("form")!.append(
-  wrap("Detalle", f.text), wrap("Categoría", f.category), wrap("Cuenta", f.account), wrap("Desde", f.from), wrap("Hasta", f.to),
-  wrap("Valor mínimo", f.min.input), wrap("Valor máximo", f.max.input), wrap("Orden", f.by),
+const filterForm = el(
+  "div", { className: "filters" }, wrap("Buscar en el detalle", f.text), f.accounts.node, f.categories.node, f.kinds.node,
+  wrap("Valor desde", f.min.input), wrap("Valor hasta", f.max.input), wrap("Orden", f.by),
 );
-$("filters").addEventListener("submit", (event) => event.preventDefault());
-$("filters").addEventListener("input", () => {
-  filter = {
-    text: f.text.value, category: f.category.value, account: f.account.value,
-    from: f.from.value, to: f.to.value || "9999-12-31", min: f.min.read(), max: f.max.read(),
-  };
+for (const input of [f.text, f.min.input, f.max.input]) input.addEventListener("input", () => setFilter({ text: f.text.value, min: f.min.read(), max: f.max.read() }));
+f.by.addEventListener("change", () => {
   const [by, way] = f.by.value.split(" ");
   sort = { by: by as Column, up: way === "up" };
   draw();
 });
-$("no-filter").addEventListener("click", () => { filter = wholeMonth(); draw(); });
+$("open-filters").addEventListener("click", run(async () => {
+  await ask({ title: "Filtros", content: filterForm, actions: [], cancel: "Ver movimientos" });
+  filterForm.remove(); // The closed sheet still holds it.
+  draw();
+}));
 
-function paintFilters() {
-  const used = new Set(ledger.movements.map(categoryKey)), accounts = new Set(ledger.movements.flatMap((m) => [m.account_id, m.to_account_id]));
-  const set = (input: HTMLInputElement | HTMLSelectElement, value: string) => { if (input !== document.activeElement || input instanceof HTMLSelectElement) input.value = value; };
-  f.category.replaceChildren(
-    new Option("Todas", ""), ...byName(ledger.categories.filter((c) => !c.deleted_at || used.has(c.id))).map((c) => new Option(c.name, c.id)),
-    new Option("Gastos sin categoría", "gasto"), new Option("Ingresos sin categoría", "ingreso"), new Option("Traslados", "traslado"), new Option("Ajustes", "ajuste"),
+/** What is filtering, in words, and how to take each one away. */
+function activeFilters(): { text: string; without: Partial<Filter> }[] {
+  const accountName = (id: string) => ledger.accounts.find((a) => a.id === id)?.name ?? "Otra cuenta";
+  return [
+    ...filter.accounts.map((id) => ({ text: accountName(id), without: { accounts: toggled(filter.accounts, id) } })),
+    ...filter.categories.map((id) => ({ text: id === NONE ? "Sin categoría" : nameOf(id), without: { categories: toggled(filter.categories, id) } })),
+    ...filter.kinds.map((kind) => ({ text: NAMES[kind], without: { kinds: toggled(filter.kinds, kind) } })),
+    ...(filter.min !== null ? [{ text: `Desde ${pesos(filter.min)}`, without: { min: null } }] : []),
+    ...(filter.max !== null ? [{ text: `Hasta ${pesos(filter.max)}`, without: { max: null } }] : []),
+    ...(filter.text.trim() ? [{ text: `"${filter.text.trim()}"`, without: { text: "" } }] : []),
+  ];
+}
+
+function paintFilters(count: number) {
+  // On a phone they are only in the sheet that the button opens.
+  if (!filterForm.closest("dialog")) {
+    if (phone.matches) filterForm.remove();
+    else if (!filterForm.parentElement) $("filter-bar").append(filterForm);
+  }
+  const used = new Set(ledger.movements.flatMap((m) => [m.account_id, m.to_account_id, m.category_id]));
+  const kinds = [["gasto", "De gastos"], ["ingreso", "De ingresos"]] as const;
+  f.accounts.paint(byName(ledger.accounts.filter((a) => inUse(a) || used.has(a.id))).map((a) => ({ id: a.id, label: a.name })), filter.accounts, (id) => setFilter({ accounts: toggled(filter.accounts, id) }));
+  f.categories.paint(
+    [{ id: NONE, label: "Sin categoría" }, ...kinds.flatMap(([kind, head]) => byName(ledger.categories.filter((c) => c.kind === kind && (!c.deleted_at || used.has(c.id)))).map((c, i) => ({ id: c.id, label: c.name, head: i ? undefined : head })))],
+    filter.categories, (id) => setFilter({ categories: toggled(filter.categories, id) }),
   );
-  f.account.replaceChildren(new Option("Todas", ""), ...byName(ledger.accounts.filter((a) => inUse(a) || accounts.has(a.id))).map((a) => new Option(a.name, a.id)));
-  set(f.category, filter.category);
-  set(f.account, filter.account);
+  f.kinds.paint(Object.entries(NAMES).map(([id, label]) => ({ id, label })), filter.kinds, (id) => setFilter({ kinds: toggled(filter.kinds, id as Movement["kind"]) }));
+  const set = (input: HTMLInputElement, value: string) => { if (input !== document.activeElement) input.value = value; };
   set(f.text, filter.text);
-  set(f.from, filter.from);
-  set(f.to, filter.to === "9999-12-31" ? "" : filter.to);
   set(f.min.input, filter.min === null ? "" : pesos(filter.min));
   set(f.max.input, filter.max === null ? "" : pesos(filter.max));
-  set(f.by, `${sort.by} ${sort.up ? "up" : "down"}`);
-  $("no-filter").hidden = JSON.stringify({ ...filter }) === JSON.stringify({ ...filter, ...wholeMonth() });
+  f.by.value = `${sort.by} ${sort.up ? "up" : "down"}`;
+
+  const active = activeFilters();
+  $("open-filters").textContent = active.length ? `Filtros (${active.length})` : "Filtros";
+  fill(
+    $("active-filters"),
+    ...active.map((a, i) => labelled(el("button", { className: "applied", key: `filter ${i}`, onclick: () => setFilter(a.without), innerHTML: icon("M6 6l12 12M18 6L6 18") }, a.text), `Quitar el filtro ${a.text}`)),
+    ...(active.length ? [el("button", { className: "link", key: "clear", onclick: () => { f.text.value = f.min.input.value = f.max.input.value = ""; setFilter(NO_FILTER); } }, "Limpiar")] : []),
+    el("span", {}, times(count)),
+  );
 }
 
 // --- Drawing ---
@@ -387,38 +495,59 @@ function paintFilters() {
 function draw() {
   register.paint();
   drawAccounts();
-  const { income, spending } = monthTotals(ledger.movements, month);
-  $("month-name").textContent = monthTitle(month);
-  $("month-totals").replaceChildren(...([["Ingresos", income.total], ["Gastos", spending.total], ["Te queda del mes", income.total - spending.total]] as const)
+  paintPeriod();
+  const all = matching(ledger, filter);
+  const here = all.filter((m) => inside(period, m.day));
+  const { income, spending } = totals(here);
+  $("period-totals").replaceChildren(...([["Ingresos", income.total], ["Gastos", spending.total], [period.unit === "mes" ? "Te queda del mes" : "Balance", income.total - spending.total]] as const)
     .map(([name, value]) => el("div", {}, el("dt", {}, name), el("dd", {}, pesos(value)))));
-  drawLimits();
+  drawCompared(all, income.total, spending.total);
+  $("limits-section").hidden = period.unit !== "mes";
+  if (period.unit === "mes") drawLimits();
   drawBars(spending.categories);
-  drawMonths();
+  drawMonths(all, here);
   pressed($("show-list"), view === "list");
   pressed($("show-categories"), view === "categories");
   $("list-view").hidden = view !== "list";
   $("category-view").hidden = view !== "categories";
-  paintFilters();
-  drawMovements();
+  paintFilters(here.length);
+  drawMovements(here);
   fill($("category-view"), ...([["Gastos", spending], ["Ingresos", income]] as const).filter(([, t]) => t.categories.length).map(([name, t]) => categoryTable(name, t)));
-  if (!$("category-view").childElementCount) fill($("category-view"), el("p", {}, "No hay ingresos ni gastos en este mes."));
+  if (!$("category-view").childElementCount) fill($("category-view"), el("p", {}, "No hay ingresos ni gastos en este periodo."));
+}
+
+/** Against the whole period before, said in words, and only if it has something to compare with. */
+function drawCompared(all: Movement[], income: number, spending: number) {
+  const before = previousPeriod(period);
+  const then = before && all.filter((m) => inside(before, m.day) && (m.kind === "gasto" || m.kind === "ingreso"));
+  $("compared").hidden = !then?.length;
+  if (!then?.length) return;
+  const old = totals(then);
+  const change = (now: number, was: number) => (now === was ? "lo mismo" : `${pesos(Math.abs(now - was))} ${now > was ? "más" : "menos"}`);
+  $("compared").textContent = `Periodo anterior, ${periodTitle(before!).toLowerCase()} completo: ingresos de ${pesos(old.income.total)} y gastos de ${pesos(old.spending.total)}. Ahora hay ${change(income, old.income.total)} en ingresos y ${change(spending, old.spending.total)} en gastos.`;
 }
 $("show-list").addEventListener("click", () => { view = "list"; draw(); });
 $("show-categories").addEventListener("click", () => { view = "categories"; draw(); });
 
 function drawAccounts() {
   const list = byName(ledger.accounts.filter(inUse)).map((a) => ({ account: a, value: balance(a, ledger.movements, today) }));
-  $("money-total").querySelector("b")!.textContent = pesos(list.reduce((n, a) => n + a.value, 0));
+  const total = $("money-total").querySelector("b")!;
+  total.textContent = secret(list.reduce((n, a) => n + a.value, 0));
+  // Asterisks read aloud say nothing.
+  if (hidden) labelled(total, "Saldo oculto").setAttribute("role", "img");
+  else for (const name of ["aria-label", "role"]) total.removeAttribute(name);
+  labelled($("hide-balances"), hidden ? "Mostrar saldos" : "Ocultar saldos").title = hidden ? "Mostrar saldos" : "Ocultar saldos";
   const later = ledger.movements.filter((m) => m.day > today).length;
   $("money-later").hidden = !later;
   $("money-later").textContent = later === 1 ? "Hay 1 movimiento con fecha futura que todavía no cuenta." : `Hay ${later} movimientos con fecha futura que todavía no cuentan.`;
   fill(
     $("accounts"),
     ...list.map(({ account: a, value }) => {
-      const pick = () => { filter.account = filter.account === a.id ? "" : a.id; view = "list"; draw(); };
+      const pick = () => { view = "list"; setFilter({ accounts: toggled(filter.accounts, a.id) }); };
+      const button = pressed(el("button", { onclick: pick, key: a.id }, el("span", {}, a.name), el("b", {}, secret(value)), ...(value < 0 && !hidden ? [el("small", {}, "Está en negativo. Revisa si falta un ingreso.")] : [])), filter.accounts.includes(a.id));
+      if (hidden) labelled(button, `${a.name}, saldo oculto`);
       return el(
-        "div", { className: "account" },
-        pressed(el("button", { onclick: pick, key: a.id }, el("span", {}, a.name), el("b", {}, pesos(value)), ...(value < 0 ? [el("small", {}, "Está en negativo. Revisa si falta un ingreso.")] : [])), filter.account === a.id),
+        "div", { className: "account" }, button,
         more(`Opciones de ${a.name}`, `${a.id} more`, () => editAccount(a)),
       );
     }),
@@ -437,7 +566,7 @@ function bar(length: number, className = "") {
 
 function drawLimits() {
   const list = liveCategories("gasto").filter((c) => c.monthly_limit)
-    .map((c) => ({ c, s: limitState(spentIn(ledger.movements, c.id, month), c.monthly_limit!) }))
+    .map((c) => ({ c, s: limitState(spentIn(ledger.movements, c.id, monthOf(period.from)), c.monthly_limit!) }))
     .sort((a, b) => b.s.spent / b.s.limit - a.s.spent / a.s.limit);
   fill(
     $("limits"),
@@ -455,29 +584,40 @@ function drawLimits() {
   );
 }
 
+const filtering = () => activeFilters().length > 0;
 const times = (n: number) => `${n} ${n === 1 ? "movimiento" : "movimientos"}`;
 
 function drawBars(categories: CategoryTotal[]) {
   fill(
     $("bars"),
     ...categories.map((c) => {
-      const key = c.id ?? "gasto";
-      const pick = () => { filter = { ...wholeMonth(), account: filter.account, category: filter.category === key ? "" : key }; view = "list"; draw(); };
+      const key = c.id ?? NONE;
+      const pick = () => { view = "list"; setFilter({ categories: toggled(filter.categories, key) }); };
       return pressed(
         el(
           "button", { onclick: pick, key }, el("span", { className: "title" }, el("span", {}, nameOf(c.id)), el("strong", {}, pesos(c.total))), bar(c.total / categories[0].total),
           el("span", { className: "tip" }, `${c.percent} % de tus gastos, ${times(c.count)}`),
         ),
-        filter.category === key,
+        filter.categories.includes(key),
       );
     }),
-    ...(categories.length ? [] : [el("p", {}, "No hay gastos en este mes. Registra uno y aparecerá aquí.")]),
+    ...(categories.length ? [] : [el("p", {}, filtering() ? "Ningún gasto cumple esos filtros." : "No hay gastos en este periodo.")]),
   );
 }
 
-function drawMonths() {
-  const months = sixMonths(ledger.movements, month, monthOf(today));
-  const { step, lines } = chartScale(Math.max(...months.flatMap((m) => [m.income, m.spending])));
+function drawMonths(all: Movement[], here: Movement[]) {
+  const list = buckets(all, period, today);
+  const years = list[0]?.id.length === 4;
+  $("months-title").textContent = `Ingresos y gastos por ${years ? "año" : "mes"}`;
+  const average = monthlyAverage(here);
+  $("average").hidden = period.unit === "mes" || average.months < 2;
+  $("average").textContent = `En promedio, cada mes entran ${pesos(average.income)} y gastas ${pesos(average.spending)}. Cuenta los ${average.months} meses con movimientos.`;
+  $("months-table").parentElement!.hidden = !list.length;
+  $("months").className = list.length > 6 ? "many" : "";
+  $("months").style.setProperty("--columns", String(list.length));
+  if (!list.length) return fill($("months"), el("p", {}, filtering() ? "Ningún ingreso ni gasto cumple esos filtros." : "No hay ingresos ni gastos en este periodo."));
+  const title = (id: string) => (years ? id : monthTitle(id));
+  const { step, lines } = chartScale(Math.max(...list.flatMap((b) => [b.income, b.spending])));
   const height = (value: number) => `${(value / (step * lines)) * CHART_HEIGHT}px`;
   const column = (value: number, className: string) => {
     const node = el("i", { className });
@@ -489,19 +629,19 @@ function drawMonths() {
     line.style.bottom = height(step * i);
     return line;
   }));
-  fill($("months"), scale, ...months.map((m) =>
+  fill($("months"), scale, ...list.map((b, i) =>
     pressed(
       labelled(
         el(
-          "button", { onclick: () => showMonth(m.month), key: m.month },
-          el("span", { className: "pair" }, column(m.income, "in"), column(m.spending, "out")), el("span", { className: "name" }, shortMonth(m.month)),
-          el("span", { className: "tip" }, el("b", {}, monthTitle(m.month)), el("span", {}, `${pesos(m.income)} ingresos`), el("span", {}, `${pesos(m.spending)} gastos`)),
+          "button", { className: i >= list.length / 2 ? "end" : "", onclick: () => setPeriod(periodAt(years ? "año" : "mes", `${b.id}${years ? "-01" : ""}-01`)), key: b.id },
+          el("span", { className: "pair" }, column(b.income, "in"), column(b.spending, "out")), el("span", { className: "name" }, years ? b.id : shortMonth(b.id)),
+          el("span", { className: "tip" }, el("b", {}, title(b.id)), el("span", {}, `${pesos(b.income)} ingresos`), el("span", {}, `${pesos(b.spending)} gastos`)),
         ),
-        `${monthTitle(m.month)}: ingresos ${pesos(m.income)}, gastos ${pesos(m.spending)}`,
+        `${title(b.id)}: ingresos ${pesos(b.income)}, gastos ${pesos(b.spending)}`,
       ),
-      m.month === month,
+      period.unit === "mes" && b.id === monthOf(period.from),
     )));
-  fill($("months-table"), table(["Mes", "Ingresos", "Gastos"], months.map((m) => [monthTitle(m.month), pesos(m.income), pesos(m.spending)])));
+  fill($("months-table"), table([years ? "Año" : "Mes", "Ingresos", "Gastos"], list.map((b) => [title(b.id), pesos(b.income), pesos(b.spending)])));
 }
 
 /** A table whose first column names each row and whose others are numbers. */
@@ -523,15 +663,17 @@ const chip = (name: string, color: number | undefined) => el("span", { className
 const categoryTable = (name: string, { total, categories }: { total: number; categories: CategoryTotal[] }) =>
   table([name, "Veces", "Parte", "Total"], [...categories.map((c) => [chip(nameOf(c.id), categoryOf(c.id)?.color), String(c.count), `${c.percent} %`, pesos(c.total)]), ["Total", String(categories.reduce((n, c) => n + c.count, 0)), "", pesos(total)]]);
 
-function drawMovements() {
-  const rows = movementRows(ledger, filter, sort);
-  const total = signed(rows.reduce((n, r) => n + r.counts, 0));
-  const partial = !filter.account && rows.some((r) => r.movement.kind === "traslado" || r.movement.kind === "ajuste");
-  const totalName = partial ? "Total, sin traslados ni ajustes" : "Total";
+function drawMovements(here: Movement[]) {
+  const every = movementRows(ledger, here, filter.accounts, sort);
+  const rows = every.slice(0, page);
+  const total = signed(every.reduce((n, r) => n + r.counts, 0));
+  const others = every.some((r) => r.movement.kind === "traslado" || r.movement.kind === "ajuste");
+  const totalName = !others ? "Total" : filter.accounts.length ? "Total, con traslados y ajustes" : "Total, sin traslados ni ajustes";
   const box = $("movements");
   const open = (m: Movement) => run(() => editMovement(m));
-  const date = (day: string) => (day.slice(0, 4) === month.slice(0, 4) ? shortDay(day) : `${shortDay(day)} ${day.slice(0, 4)}`);
-  if (!rows.length) return fill(box, el("p", {}, $("no-filter").hidden ? "No hay movimientos en este mes." : "Ningún movimiento cumple esos filtros."));
+  const date = (day: string) => ((period.unit === "mes" || period.unit === "año") ? shortDay(day) : `${shortDay(day)} ${day.slice(0, 4)}`);
+  if (!rows.length) return fill(box, el("p", {}, period.from > period.to ? "La fecha de inicio es posterior a la final." : filtering() ? "Ningún movimiento cumple esos filtros." : "No hay movimientos en este periodo."));
+  const rest = every.length > page ? [el("button", { className: "outlined", key: "rest", onclick: () => { page += PAGE; draw(); } }, `Mostrar más, faltan ${every.length - page}`)] : [];
   if (phone.matches)
     return fill(
       box,
@@ -539,6 +681,7 @@ function drawMovements() {
         "button", { className: "entry", onclick: open(r.movement), key: r.movement.id },
         el("span", { className: "what" }, el("span", {}, r.title), el("small", {}, [date(r.movement.day), r.category, r.account].join(", "))), el("strong", {}, r.amount),
       )),
+      ...rest,
       el("p", { className: "title" }, el("strong", {}, totalName), el("strong", {}, total)),
     );
   const heads = COLUMNS.map(([id, name]) => {
@@ -558,18 +701,41 @@ function drawMovements() {
       el("td", {}, more(`Editar ${r.title}`, r.movement.id, open(r.movement))),
     ))),
     el("tfoot", {}, el("tr", {}, el("th", { colSpan: 4 }, totalName), el("td", {}, total), el("td", {}))),
-  ));
+  ), ...rest);
 }
 
 // --- Export ---
 
-$("money-csv").addEventListener("click", run(async () => {
-  if (!ledger.movements.length) return void (await ask({ title: "Todavía no hay movimientos", actions: [], cancel: "Listo" }));
-  const target = await saveDialog({ defaultPath: `Movimientos ${today}.csv`, filters: [{ name: "CSV", extensions: ["csv"] }] });
+$("money-export").addEventListener("click", run(async () => {
+  const here = matching(ledger, { ...filter, from: period.from, to: period.to });
+  const everything = here.length === ledger.movements.length;
+  const answer = await ask({
+    title: "Exportar a Excel",
+    text: "Lleva gráficos, fórmulas y una hoja para cada cosa. El CSV solo tiene la lista, para pasarla a otro programa.",
+    actions: [
+      { value: "here", label: `${everything ? "Exportar todo" : "Exportar lo que estás viendo"}, ${times(here.length)}` },
+      ...(everything ? [] : [{ value: "all", label: `Exportar todo, ${times(ledger.movements.length)}` }]),
+      { value: "csv", label: "Exportar en CSV lo que estás viendo" },
+    ],
+  });
+  if (!answer) return;
+  const all = answer.action === "all";
+  const list = all ? ledger.movements : here, shown = all ? periodAt("todo", today) : period;
+  const type = answer.action === "csv" ? "csv" : "xlsx";
+  const target = await saveDialog({ defaultPath: `${fileName(`Dinero, ${periodTitle(shown).toLowerCase()}`)}.${type}`, filters: [{ name: type === "csv" ? "CSV" : "Excel", extensions: [type] }] });
   if (!target) return;
-  await writeFile(target, new TextEncoder().encode(movementsCsv(ledger)));
+  const active = all ? [] : activeFilters().map((a) => a.text);
+  if (type === "csv") await writeFile(target, new TextEncoder().encode(movementsCsv(ledger, list)));
+  else {
+    const notes = [
+      active.length ? `Solo tiene lo que cumple estos filtros: ${active.join(", ")}.` : "Sin filtros: tiene todos los movimientos del periodo.",
+      `Creado el ${shortDay(today)} ${today.slice(0, 4)}. Puedes cambiar los movimientos en su hoja: los totales y los gráficos se actualizan.`,
+    ];
+    const book = workbook(ledger, list, today, { title: `Dinero, ${periodTitle(shown).toLowerCase()}`, notes }, shown.unit === "mes" && !active.length);
+    await writeFile(target, new Uint8Array(await invoke<ArrayBuffer>("money_xlsx", { book })));
+  }
   status("Movimientos exportados.");
-  await ask({ title: "Movimientos exportados", text: `El archivo tiene ${times(ledger.movements.length)}, de todos los meses.`, actions: [], cancel: "Listo" });
+  await ask({ title: "Listo, archivo guardado", text: `Tiene ${times(list.length)}.`, actions: [], cancel: "Cerrar" });
 }));
 
 draw();

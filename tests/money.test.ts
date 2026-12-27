@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addMonths, balance, chartScale, lastDay, limitHint, limitState, monthTitle, monthTotals, movementRows, movementsCsv, pesos, readPesos, shortPesos, signed, sixMonths, spentIn,
+  addMonths, balance, buckets, chartScale, END, inside, lastDay, lastMonths, limitHint, limitState, matching, monthlyAverage, monthOf, monthTitle, movementRows, movementsCsv, movePeriod, NO_FILTER, NONE,
+  periodAt, periodTitle, pesos, previousPeriod, readPesos, shortPesos, signed, spentIn, totals, workbook,
   type Filter, type Ledger,
 } from "../src/money.ts";
 import type { Movement } from "../src/notebook.ts";
@@ -25,8 +26,8 @@ const ledger: Ledger = {
   ],
 };
 const [bank, cash] = ledger.accounts;
-const all: Filter = { from: "", to: "9999-12-31", text: "", category: "", account: "", min: null, max: null };
-const rows = (f: Partial<Filter> = {}, by: Parameters<typeof movementRows>[2]["by"] = "day", up = true) => movementRows(ledger, { ...all, ...f }, { by, up });
+const rows = (f: Partial<Filter> = {}, by: Parameters<typeof movementRows>[2]["by"] = "day", up = true) => movementRows(ledger, matching(ledger, { ...NO_FILTER, ...f }), f.accounts ?? [], { by, up });
+const monthTotals = (month: string) => totals(ledger.movements.filter((m) => monthOf(m.day) === month));
 
 test("balances carry over months and years, and leave out what is dated later", () => {
   assert.equal(balance(bank, ledger.movements, "2026-11-29"), 100_000);
@@ -36,19 +37,19 @@ test("balances carry over months and years, and leave out what is dated later", 
 });
 
 test("a month has its first and last day, without transfers or adjustments", () => {
-  const { income, spending } = monthTotals(ledger.movements, "2026-12");
+  const { income, spending } = monthTotals("2026-12");
   assert.equal(income.total, 0);
   assert.equal(spending.total, 80_000);
   assert.deepEqual(spending.categories, [{ id: "com", total: 80_000, count: 2, percent: 100 }]);
-  assert.equal(monthTotals(ledger.movements, "2026-11").income.total, 2_000_000);
-  assert.deepEqual(monthTotals(ledger.movements, "2027-01").spending.categories.map((c) => c.id), [null]);
+  assert.equal(monthTotals("2026-11").income.total, 2_000_000);
+  assert.deepEqual(monthTotals("2027-01").spending.categories.map((c) => c.id), [null]);
 });
 
 test("months cross the year and know their length", () => {
   assert.deepEqual([addMonths("2026-12", 1), addMonths("2027-01", -1), addMonths("2026-06", -18)], ["2027-01", "2026-12", "2024-12"]);
   assert.deepEqual(["2026-02", "2028-02", "2026-12"].map(lastDay), ["2026-02-28", "2028-02-29", "2026-12-31"]);
   assert.equal(monthTitle("2026-09"), "Septiembre 2026");
-  const months = (month: string) => sixMonths(ledger.movements, month, "2027-01").map((m) => m.month);
+  const months = (month: string) => buckets(ledger.movements, periodAt("mes", `${month}-01`), "2027-01-15").map((b) => b.id);
   assert.deepEqual(months("2027-01"), ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01"]);
   assert.deepEqual(months("2026-08"), months("2027-01"));
   assert.equal(months("2026-07").at(-1), "2026-07");
@@ -82,8 +83,8 @@ test("the table filters and sorts by every column", () => {
   const titles = (list: ReturnType<typeof rows>) => list.map((r) => r.title);
   assert.deepEqual(titles(rows({ from: "2026-12-01", to: "2026-12-31" })), ["Almuerzo", "Traslado", "Café; pan", "Ajuste"]);
   assert.deepEqual(titles(rows({ text: "cafe" })), ["Café; pan"]);
-  assert.deepEqual(titles(rows({ category: "traslado" })), ["Traslado"]);
-  assert.deepEqual(titles(rows({ category: "gasto" })), ["=1+1"]);
+  assert.deepEqual(titles(rows({ kinds: ["traslado"] })), ["Traslado"]);
+  assert.deepEqual(titles(rows({ categories: [NONE] })), ["=1+1"]);
   assert.deepEqual(titles(rows({ min: 30_000, max: 50_000 })), ["Almuerzo", "Café; pan"]);
   assert.deepEqual(rows({}, "amount").map((r) => r.amount), ["-$50.000", "-$30.000", "-$10.000", "-$7.000", "$200.000", "+$2.000.000"]);
   assert.equal(rows({}, "account")[0].account, "Banco");
@@ -94,8 +95,8 @@ test("the table filters and sorts by every column", () => {
 test("the total leaves out transfers and adjustments, except for one account", () => {
   const total = (f: Partial<Filter>) => rows(f).reduce((sum, r) => sum + r.counts, 0);
   assert.equal(total({}), 2_000_000 - 30_000 - 50_000 - 10_000);
-  assert.equal(total({ account: "efe" }), balance(cash, ledger.movements, "9999-12-31"));
-  assert.equal(rows({ account: "efe" })[0].amount, "+$200.000");
+  assert.equal(total({ accounts: ["efe"] }), balance(cash, ledger.movements, "9999-12-31"));
+  assert.equal(rows({ accounts: ["efe"] })[0].amount, "+$200.000");
 });
 
 test("the CSV keeps every movement, quotes what it must and defuses formulas", () => {
@@ -105,4 +106,71 @@ test("the CSV keeps every movement, quotes what it must and defuses formulas", (
   assert.equal(lines[4], '2026-12-31;Gasto;"Café; pan";Comida;Efectivo;;-50000');
   assert.equal(lines[6], "2027-01-01;Gasto;'=1+1;Sin categoría;Efectivo;;-10000");
   assert.equal(lines.length, 8);
+});
+
+test("filters combine, and each list takes any of its items", () => {
+  const titles = (f: Partial<Filter>) => rows(f).map((r) => r.title);
+  assert.deepEqual(titles({ categories: ["com", "sue"], accounts: ["ban"] }), ["Sueldo de noviembre", "Almuerzo"]);
+  assert.deepEqual(titles({ categories: [NONE, "com"], from: "2026-12-31" }), ["Café; pan", "=1+1"]);
+  assert.deepEqual(titles({ kinds: ["gasto", "ajuste"], accounts: ["efe"], max: 10_000 }), ["Ajuste", "=1+1"]);
+  // Seen from both accounts, a transfer between them changes nothing.
+  assert.deepEqual(rows({ accounts: ["ban", "efe"], kinds: ["traslado"] }).map((r) => [r.amount, r.counts]), [["$200.000", 0]]);
+});
+
+test("periods know their neighbours, across years and leap days", () => {
+  const span = (p?: { from: string; to: string }) => p && `${p.from} ${p.to}`;
+  assert.equal(span(periodAt("mes", "2028-02-10")), "2028-02-01 2028-02-29");
+  assert.equal(span(movePeriod(periodAt("mes", "2026-12-31"), 1)), "2027-01-01 2027-01-31");
+  assert.equal(span(movePeriod(periodAt("año", "2026-06-01"), -1)), "2025-01-01 2025-12-31");
+  assert.equal(span(lastMonths(3, "2027-01-31")), "2026-11-01 2027-01-31");
+  assert.equal(span(previousPeriod(lastMonths(3, "2027-01-31"))), "2026-08-01 2026-10-31");
+  assert.equal(span(previousPeriod({ unit: "otro", from: "2028-03-01", to: "2028-03-07" })), "2028-02-23 2028-02-29");
+  assert.equal(previousPeriod(periodAt("todo", "2026-12-01")), undefined);
+  assert.equal(previousPeriod({ unit: "otro", from: "2026-12-01", to: END }), undefined);
+  assert.equal(previousPeriod({ unit: "otro", from: "2026-12-02", to: "2026-12-01" }), undefined);
+  assert.ok(previousPeriod({ unit: "otro", from: "9999-12-01", to: "9999-12-30" }), "the last month there is does not loop");
+  assert.deepEqual(["2026-12-01", "2026-12-31", "2027-01-01"].map((d) => inside(periodAt("mes", "2026-12-15"), d)), [true, true, false]);
+  assert.deepEqual([periodAt("mes", "2026-12-01"), periodAt("año", "2026-12-01"), periodAt("todo", ""), lastMonths(2, "2027-01-05")].map(periodTitle), ["Diciembre 2026", "2026", "Todo", "1 dic 2026 a 31 ene 2027"]);
+});
+
+test("the chart goes by month or by year, and the average only counts months with movements", () => {
+  const ids = (p: Parameters<typeof buckets>[1], list = ledger.movements) => buckets(list, p, "2027-01-15").map((b) => b.id);
+  assert.deepEqual([ids(periodAt("año", "2026-05-05")).length, ids(periodAt("año", "2026-05-05"))[11]], [12, "2026-12"]);
+  assert.deepEqual(ids(periodAt("todo", "")), ["2026", "2027"]);
+  assert.equal(ids(periodAt("todo", ""), ledger.movements.slice(0, 5)).length, 12);
+  assert.deepEqual(ids({ unit: "otro", from: "2026-11-15", to: "2027-01-31" }), ["2026-11", "2026-12", "2027-01"]);
+  assert.deepEqual(ids(periodAt("todo", ""), []), []);
+  assert.ok(ids(periodAt("todo", ""), [...ledger.movements, move("gasto", "0202-01-01", 1)]).length <= 12);
+  assert.deepEqual(buckets(ledger.movements, periodAt("año", "2026-01-01"), "2027-01-15")[11], { id: "2026-12", income: 0, spending: 80_000 });
+  assert.deepEqual(monthlyAverage(ledger.movements), { months: 3, income: 666_667, spending: 30_000 });
+});
+
+test("the Excel numbers add up to those of the app, whatever was filtered", () => {
+  const today = "2026-12-31";
+  const twins: Ledger = {
+    accounts: [...ledger.accounts, { ...account("old", "banco"), deleted_at: "x" }],
+    categories: [...ledger.categories, category("dup", "COMIDA", "gasto")],
+    movements: [...ledger.movements, move("gasto", "2026-12-03", 1_000, { account_id: "old", category_id: "dup" })],
+  };
+  for (const f of [{}, { from: "2026-12-01", to: "2026-12-31" }, { accounts: ["efe"] }, { kinds: ["traslado" as const] }, { text: "nada" }]) {
+    const list = matching(twins, { ...NO_FILTER, ...f });
+    const book = workbook(twins, list, today, { title: "", notes: [] }, false);
+    const t = totals(list);
+    assert.deepEqual([book.income, book.spending], [t.income.total, t.spending.total]);
+    assert.equal(book.months.reduce((n, m) => n + m.spending, 0), t.spending.total);
+    assert.equal(book.spending_by.reduce((n, c) => n + c.total, 0), t.spending.total);
+    for (const a of book.accounts) assert.equal(a.before + a.income - a.spending + a.received - a.sent + a.adjusted, a.balance);
+    assert.equal(book.accounts.find((a) => a.name === "Efectivo")!.balance, balance(cash, twins.movements, today));
+  }
+  const book = workbook(twins, twins.movements, today, { title: "", notes: [] }, false);
+  assert.equal(book.accounts[0].before, 100_000, "with everything in, only the opening balance is left");
+  // Excel does not tell capitals apart.
+  assert.deepEqual([book.accounts[2].name, ...book.spending_by.map((c) => c.name)], ["banco (2)", "Comida", "Sin categoría", "COMIDA (2)"]);
+});
+
+test("ten thousand movements are filtered and sorted in a moment", () => {
+  const many = Array.from({ length: 10_000 }, (_, i) => move("gasto", `20${20 + (i % 7)}-${String((i % 12) + 1).padStart(2, "0")}-10`, i + 1, { detail: `Compra número ${i}`, category_id: "com" }));
+  const big = { ...ledger, movements: many }, start = performance.now();
+  assert.equal(movementRows(big, matching(big, { ...NO_FILTER, text: "número compra" }), [], { by: "detail", up: true }).length, 10_000);
+  assert.ok(performance.now() - start < 1500);
 });

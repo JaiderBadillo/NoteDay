@@ -1,3 +1,4 @@
+mod excel;
 #[cfg(windows)]
 mod notices;
 #[cfg(windows)]
@@ -66,7 +67,9 @@ pub fn run() {
         );
 
     #[cfg(windows)]
-    let builder = builder.invoke_handler(tauri::generate_handler![notices::schedule_notices]);
+    let builder = builder.invoke_handler(tauri::generate_handler![notices::schedule_notices, excel::money_xlsx]);
+    #[cfg(not(windows))]
+    let builder = builder.invoke_handler(tauri::generate_handler![excel::money_xlsx]);
 
     #[cfg(desktop)]
     let builder = builder

@@ -114,38 +114,45 @@
         <main>
           <header><h1>Dinero</h1><button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg></button></header>
           <section>
-            <h2 id="money-total">Hoy deberías tener<b></b></h2>
+            <div id="money-total"><h2>Hoy deberías tener</h2><div><b></b><button id="hide-balances" type="button">*</button></div></div>
+            <p>Es el saldo real de tus cuentas. No cambia con el periodo ni con los filtros.</p>
             <p id="money-later" hidden></p>
             <div id="accounts"></div>
             <div class="row"><button id="new-account" type="button" class="outlined">Agregar cuenta</button><button id="archived" type="button" class="outlined"></button></div>
           </section>
           <section class="month">
-            <div class="title"><h2 id="month-name"></h2><div class="row">
-              <button id="month-before" type="button" class="outlined icon" aria-label="Mes anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
-              <button id="month-after" type="button" class="outlined icon" aria-label="Mes siguiente"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+            <div id="units" class="tabs" role="group" aria-label="Periodo"></div>
+            <div class="title"><h2 id="period-name"></h2><div id="period-arrows" class="row">
+              <button id="period-before" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+              <button id="period-after" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
             </div></div>
-            <dl id="month-totals"></dl>
+            <form id="range"></form>
+            <div id="shortcuts" class="row"></div>
+            <div id="filter-bar"></div>
+            <button id="open-filters" type="button" class="outlined"></button>
+            <div id="active-filters"></div>
+            <dl id="period-totals"></dl>
+            <p id="compared"></p>
           </section>
-          <section>
+          <section id="limits-section">
             <div class="title"><h2>Límites de cada mes</h2><button id="new-limit" type="button" class="outlined">Poner límite</button></div>
             <div id="limits"></div>
           </section>
           <div class="charts">
             <section><h2>En qué gastas más</h2><div id="bars"></div></section>
             <section>
-              <div class="title"><h2>Ingresos y gastos por mes</h2><p class="legend"><i class="in"></i>Ingresos<i class="out"></i>Gastos</p></div>
+              <div class="title"><h2 id="months-title"></h2><p class="legend"><i class="in"></i>Ingresos<i class="out"></i>Gastos</p></div>
               <div id="months"></div>
+              <p id="average"></p>
               <details><summary>Ver los valores en una tabla</summary><div id="months-table"></div></details>
             </section>
           </div>
           <section>
             <div class="title">
               <div class="tabs"><button id="show-list" type="button">Movimientos</button><button id="show-categories" type="button">Por categoría</button></div>
-              <button id="money-csv" type="button" class="outlined">Exportar a CSV</button>
+              <button id="money-export" type="button" class="outlined">Exportar a Excel</button>
             </div>
             <div id="list-view">
-              <details id="filters"><summary>Filtrar y ordenar</summary><form></form></details>
-              <button id="no-filter" type="button" class="outlined">Quitar filtros</button>
               <div id="movements"></div>
             </div>
             <div id="category-view"></div>
