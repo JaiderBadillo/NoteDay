@@ -564,12 +564,13 @@ function drawAccounts() {
 }
 
 const filtering = () => activeFilters().length > 0;
-const times = (n: number) => `${n} ${n === 1 ? "movimiento" : "movimientos"}`;
+const times = (n: number) => `${pesos(n).slice(1)} ${n === 1 ? "movimiento" : "movimientos"}`;
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 /** The period inside a sentence: "diciembre", or "diciembre 2025" in another year. */
 const inWords = (p: Period) => periodTitle(p).toLowerCase().replace(p.unit === "mes" ? ` ${today.slice(0, 4)}` : /$^/, "");
+const other = (p: Period) => (p.unit === "otro" ? "el periodo anterior" : inWords(p));
 /** The same, saying where it stops if it was cut. */
-const upTo = (p: Period, whole: Period) => `${inWords(whole)}${p.to === whole.to ? "" : ` hasta el ${p.unit === "mes" ? dayNumber(p.to) : shortDay(p.to)}`}`;
+const upTo = (p: Period, whole: Period) => p.unit === "otro" ? inWords(p) : `${inWords(whole)}${p.to === whole.to ? "" : ` hasta el ${p.unit === "mes" ? dayNumber(p.to) : shortDay(p.to)}`}`;
 const differs = (n: number) => (n ? `${pesos(Math.abs(n))} ${n > 0 ? "más" : "menos"}` : "Lo mismo");
 
 // --- Movements ---
@@ -677,14 +678,14 @@ function drawChanges(all: Movement[], here: Movement[]) {
     $("changes").querySelector("h2 span")!.textContent = c ? "Qué subió y qué bajó" : "En qué gastas más";
     const later = c?.partial ? within(here, { ...period, from: addDays(c.now.to, 1) }).filter((m) => m.kind === "gasto").reduce((n, m) => n + m.amount, 0) : 0;
     $("changes-note").textContent = c
-      ? `Comparado con ${upTo(c.then, before!)}${c.partial && c.now.to === today ? ", a esta misma altura" : ""}.${later ? ` No compara ${pesos(later)} que tienen fecha futura.` : ""}`
-      : previousPeriod(period) ? `No hay datos de ${inWords(previousPeriod(period)!)} para comparar.` : "Elige un mes o un año para compararlo con el anterior.";
+      ? `Comparado con ${upTo(c.then, before!)}.${later ? ` No compara ${pesos(later)} que tienen fecha futura.` : ""}`
+      : previousPeriod(period) ? `No hay datos en ${other(previousPeriod(period)!)} para comparar.` : "Elige un mes o un año para compararlo con el anterior.";
     $("changes-note").hidden = !list.length;
     const top = Math.max(1, ...list.map((x) => Math.max(x.total, x.before)));
     fill(
       $("bars"),
       ...list.map((x) => {
-        const key = x.id ?? NONE, line = el("span", { className: "line" }, bar(x.total / top));
+        const key = x.id ?? NONE, line = el("span", { className: "track" }, bar(x.total / top));
         if (x.before) {
           const mark = el("i", { className: "before" });
           mark.style.left = `${(x.before / top) * 100}%`;
@@ -696,7 +697,7 @@ function drawChanges(all: Movement[], here: Movement[]) {
           el(
             "button", { onclick: () => setFilter({ categories: toggled(filter.categories, key) }), key },
             el("span", { className: "title" }, el("span", {}, nameOf(x.id)), el("strong", {}, pesos(x.total))), line,
-            el("span", { className: "note" }, ...(c ? [...arrow, el("span", {}, `${differs(x.more)} que en ${inWords(before!)}`)] : [part])),
+            el("span", { className: "note" }, ...(c ? [...arrow, el("span", {}, `${differs(x.more)} que en ${other(before!)}`)] : [part])),
             ...(c ? [el("span", { className: "tip" }, part)] : []),
           ),
           filter.categories.includes(key),
@@ -794,7 +795,7 @@ function drawChoices(flow: boolean, months: string[], other: string) {
 }
 
 function drawHeadline(all: Movement[], { flow, income, spending, here }: { flow: boolean; income: number; spending: number; here: Movement[] }, c: Comparison | undefined, then: Period | undefined, canChoose: boolean) {
-  const monthly = period.unit === "mes", going = period.unit !== "todo" && inside(period, today) && today < period.to;
+  const monthly = period.unit === "mes", going = period.to !== END && inside(period, today) && today < period.to;
   const when = period.unit === "mes" || period.unit === "año" ? `en ${inWords(period)}` : period.unit === "todo" ? "en total" : "en esas fechas";
   const now = going ? sums(within(all, { from: period.from, to: today })) : { income, spending };
   const lines: string[] = [];
@@ -809,7 +810,7 @@ function drawHeadline(all: Movement[], { flow, income, spending, here }: { flow:
   if (c && then && !flow) {
     const more = sums(within(all, c.now)).spending - sums(within(all, c.then)).spending;
     const height = !c.partial ? "" : c.now.to === today ? (monthly ? " a esta altura del mes" : " a esta altura") : `, los dos hasta el día ${dayNumber(c.then.to)}`;
-    lines.push(`${differs(more)} que en ${inWords(then)}${height}.`);
+    lines.push(`${differs(more)} que en ${other(then)}${height}.`);
   } else if (c && then) {
     const old = sums(within(all, c.then)), cut = sums(within(all, c.now));
     lines.push(`En ${upTo(c.then, then)} entraron ${pesos(old.income)} y gastaste ${pesos(old.spending)}: ahora ${differs(cut.income - old.income).toLowerCase()} de ingresos y ${differs(cut.spending - old.spending).toLowerCase()} de gastos.`);
@@ -959,7 +960,7 @@ function drawCalendars(all: Movement[], months: string[], flow: boolean) {
     ), openDay === d.id));
     byArrows(cells, 7);
     return el(
-      "div", {}, el("div", { className: "title" }, el("strong", {}, monthTitle(month)), el("strong", {}, pesos(days.reduce((n, d) => n + d.spending, 0)))),
+      "div", {}, el("div", { className: "title" }, el("strong", {}, monthTitle(month)), ...(flow ? [] : [el("strong", {}, pesos(days.reduce((n, d) => n + d.spending, 0)))])),
       el("div", { className: "days" }, ...DAYS.map((name) => el("small", { ariaHidden: "true" }, name.slice(0, 3))), ...Array.from({ length: weekday(days[0].id) }, () => el("span")), ...cells),
     );
   }));
@@ -995,6 +996,9 @@ function drawGrid(here: Movement[], list: Bucket[], flow: boolean) {
   byArrows(buttons, ids.length);
   $("chart").className = "wide-grid";
   fill($("chart"), grid);
+  // On a phone not all fit: start with the last ones that have something.
+  const last = buttons[list.reduce((at, b, i) => (b.income || b.spending ? i : at), 0)];
+  $("chart").scrollLeft = last.offsetLeft + last.offsetWidth + 8 - $("chart").clientWidth;
   $("chart-note").textContent = `Toca una casilla para abrir ese ${years ? "año" : "mes"}.`;
 }
 

@@ -360,8 +360,8 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 #bars button:hover { background: var(--side); }
 #bars [aria-pressed="true"] { background: var(--raise); border-color: var(--ink); }
 #bars .title > span { overflow-wrap: anywhere; min-width: 0; }
-#bars .line { position: relative; display: block; height: 18px; margin: 4px 0; border-radius: 0 4px 4px 0; background: var(--side); }
-#bars .line i:first-child { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--out); }
+#bars .track { position: relative; display: block; height: 18px; margin: 4px 0; border-radius: 0 4px 4px 0; background: var(--side); }
+#bars .track i:first-child { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--out); }
 #bars .before { position: absolute; top: -3px; bottom: -3px; width: 6px; margin-left: -3px; border: 1px solid var(--bg); border-radius: 3px; background: var(--ink); }
 #bars .note { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); }
 #bars .way svg { display: block; width: 16px; height: 16px; stroke-width: 2.4; color: var(--ink); }
@@ -399,23 +399,25 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 @media (hover: hover) { .plot button:hover { background: var(--side); } }
 .plot button:focus { background: var(--raise); }
 .plot .pair { position: absolute; inset: 0 0 30px; display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
-.plot .pair i { position: relative; flex: 0 1 32%; max-width: 30px; border-radius: 4px 4px 0 0; }
+.plot .pair i { position: relative; flex: 0 1 32%; max-width: 30px; background: none; }
+.plot .pair i::before { content: ""; position: absolute; inset: 0; border-radius: 4px 4px 0 0; background: var(--out); }
+.plot .pair .in::before { background: var(--in); }
 .plot .pair i:only-child { flex-basis: 62%; max-width: 56px; }
 .plot .pair b { position: absolute; z-index: 2; left: 50%; bottom: 100%; margin-bottom: 4px; padding: 0 3px; transform: translateX(-50%); background: var(--bg); font-size: 14px; line-height: 1.2; font-weight: 400; font-style: normal; white-space: nowrap; }
-.plot .against i { opacity: 0.75; } .plot .far i:only-child { opacity: 0.45; }
+.plot .against i::before { opacity: 0.75; } .plot .far i:only-child::before { opacity: 0.45; }
 .plot .chosen :is(b, .name) { font-weight: 700; }
 .plot .name { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); font-size: 14px; }
 .plot.many .name { font-size: 13px; }
 .plot .tip { top: 8px; right: auto; left: 100%; }
 .plot .end .tip { left: auto; right: 100%; }
-.calendars { display: flex; flex-wrap: wrap; gap: 24px 28px; }
+.calendars { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px 28px; }
 .calendars > div { flex: 1 1 320px; min-width: 0; display: grid; gap: 8px; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .days small { font-size: 14px; text-align: center; color: var(--soft); }
 .days button, .grid button { position: relative; overflow: hidden; min-width: 0; border: 2px solid transparent; border-radius: 8px; background: var(--side); }
 .days button { min-height: 54px; padding: 4px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; line-height: 1.15; }
 .days button > *, .grid button > * { position: relative; }
-.days button > i, .grid button > i { position: absolute; inset: 0; }
+.days button > i, .grid button > i { position: absolute; inset: -2px; }
 .days b { font-size: 14px; }
 .days button > span { font-size: 12px; white-space: nowrap; }
 .days .later { opacity: 0.6; }
@@ -535,11 +537,16 @@ dialog .fields input, dialog .fields select { min-width: 0; }
   .fold + .fold { margin-top: -28px; }
   #money #units, #period-arrows { flex: 1 1 100%; }
   #period-arrows { justify-content: space-between; }
+  #money section > .title:first-child { row-gap: 12px; }
   #category-filter { flex: 1; }
   #filter-bar { grid-template-columns: 1fr 1fr; }
   #filter-bar label:first-child { grid-column: 1 / -1; }
   #filter-bar details:nth-of-type(2) .options { left: auto; right: 0; }
   #choices { flex-direction: column; }
+  .plot.many button[data-key*="-"] .name { font-size: 11px; }
+  .flow .days button { min-height: 82px; justify-content: flex-start; gap: 3px; }
+  .flow .days button > span { flex-direction: column; align-items: flex-start; gap: 1px; min-height: 22px; }
+  .flow .days span i { height: 5px; }
   #choices .tabs button { flex: 1 0 auto; padding: 0 9px; }
   #units button { padding: 0 4px; flex: 1 0 auto; font-size: 15px; }
   #shortcuts { flex-wrap: nowrap; overflow-x: auto; margin: 0 -20px; padding: 3px 20px; scrollbar-width: none; }
