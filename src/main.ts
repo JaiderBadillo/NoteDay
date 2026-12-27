@@ -5,13 +5,14 @@ import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { readTaskLink } from "./links.ts";
 import { $, fail, status } from "./dom.ts";
+import { onBack } from "./back.ts";
 import { closeMoney, openMoney, refreshMoney } from "./dinero.ts";
 import { GROUPS, Notebook, type Remote } from "./notebook.ts";
 import { closeNotebook, flush, onReplaced, openNotebook, refresh } from "./notes.ts";
 import { isAndroid } from "./platform.ts";
 import { isOldSchema, remoteFor, supabase } from "./remote.ts";
 import { createStart } from "./start.ts";
-import { closeAgenda, openAgenda, refreshAgenda, showTasks } from "./tasks.ts";
+import { closeAgenda, go, openAgenda, refreshAgenda, showTasks } from "./tasks.ts";
 import { usernameOf } from "./username.ts";
 
 const LAST_USER = "last-user";
@@ -150,6 +151,15 @@ if (supabase && start) {
 } else {
   open("local").catch(fail);
 }
+
+// --- Going back ---
+
+// Added last: any section goes back to the first one, and from there the phone leaves the app.
+onBack(() => {
+  if ($("app").hidden || document.body.dataset.section === "notas") return false;
+  go("notas");
+  return true;
+});
 
 // --- Links from notices and widgets ---
 

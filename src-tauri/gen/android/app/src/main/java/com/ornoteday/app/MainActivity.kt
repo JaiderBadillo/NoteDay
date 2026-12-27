@@ -34,6 +34,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(ThemeBridge(), "AndroidTheme")
     webView.addJavascriptInterface(AgendaBridge(), "AndroidAgenda")
+    webView.addJavascriptInterface(BackBridge(), "AndroidBack")
   }
 
   override fun onResume() {
@@ -54,6 +55,12 @@ class MainActivity : TauriActivity() {
   private inner class ThemeBridge {
     @JavascriptInterface
     fun setDark(dark: Boolean) = runOnUiThread { this@MainActivity.setDark(dark) }
+  }
+
+  /** src/back.ts: nothing else to close. Android before 12 would destroy the page instead of hiding it. */
+  private inner class BackBridge {
+    @JavascriptInterface
+    fun leave() = runOnUiThread { moveTaskToBack(true) }
   }
 
   /** src/native.ts */

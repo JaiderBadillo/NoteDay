@@ -52,6 +52,7 @@ export function ask(options: {
   dialog.append(form);
   document.body.append(dialog);
   dialog.showModal();
+  dialog.dispatchEvent(new Event("dialog-open", { bubbles: true }));
   return new Promise((resolve) =>
     dialog.addEventListener("close", () => {
       dialog.remove();

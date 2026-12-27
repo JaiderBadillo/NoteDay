@@ -408,12 +408,6 @@ const toggled = <T>(list: T[], item: T) => (list.includes(item) ? list.filter((x
 function picker(name: string) {
   const title = el("summary"), list = el("div", { className: "options" });
   const node = el("details", { className: "picker" }, title, list);
-  node.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !node.open) return;
-    event.preventDefault(); // Not the sheet that may be around it.
-    node.open = false;
-    title.focus();
-  });
   document.addEventListener("pointerdown", (event) => { if (!phone.matches && !node.contains(event.target as Node)) node.open = false; });
   node.addEventListener("focusout", (event) => { if (!phone.matches && event.relatedTarget && !node.contains(event.relatedTarget as Node)) node.open = false; });
   const paint = (options: { id: string; label: string; head?: string }[], chosen: string[], pick: (id: string) => void) => {

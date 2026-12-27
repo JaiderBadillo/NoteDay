@@ -1,6 +1,7 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { mkdir, writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { ask } from "./ask.ts";
+import { onBack } from "./back.ts";
 import { $, fail, status } from "./dom.ts";
 import { createEditor, type NoteEditor } from "./editor.ts";
 import { exportFiles } from "./export.ts";
@@ -230,16 +231,20 @@ export async function openNote(id: string) {
   await flush();
   const note = notes.find((n) => n.id === id);
   if (!note) return;
-  // On a phone the note covers the list, and the back gesture returns to it.
-  if (phone.matches && !current) history.pushState("note", "");
   showNote(note);
 }
 
-on("back", () => history.back());
-window.addEventListener("popstate", async () => {
-  await flush().catch(fail);
-  showNote(undefined);
-  drawTree();
+on("back", () => showNote(undefined));
+onBack(() => {
+  if (document.body.dataset.section !== "notas") return false;
+  // On a wide screen the note is beside the list, not over it.
+  if (current && phone.matches) showNote(undefined);
+  else if (inTrash || query.value) {
+    inTrash = false;
+    query.value = "";
+    drawTree();
+  } else return false;
+  return true;
 });
 
 function showNote(note: Note | undefined) {
@@ -350,8 +355,7 @@ on("note-menu", async () => {
     folderId = reply.values.to || null;
   } else if (answer?.action === "trash") {
     await book.trashNote(note.id);
-    if (phone.matches) history.back();
-    else showNote(undefined);
+    showNote(undefined);
   } else return;
   await edited();
 });

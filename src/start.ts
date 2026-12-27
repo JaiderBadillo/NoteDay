@@ -1,6 +1,7 @@
 // Start and account screens. Everything about them is in this file and start.css.
 import "./start.css";
 import type { AuthError, SupabaseClient } from "@supabase/supabase-js";
+import { onBack as addLayer } from "./back.ts";
 import { asksToConfirm } from "./remote.ts";
 import { paintTheme } from "./theme.ts";
 import { addressOf } from "./username.ts";
@@ -79,8 +80,6 @@ export function createStart(root: HTMLElement, client: SupabaseClient, onBack: (
   function show(next: Step) {
     const wasHidden = root.hidden;
     const crossed = (step === "inicio") !== (next === "inicio");
-    // The phone's back gesture returns to the screen before instead of closing the app.
-    if (next === "clave" || (step === "inicio" && next !== "inicio" && !wasHidden)) history.pushState("start", "");
     step = next;
     root.hidden = false;
     root.dataset.step = next;
@@ -172,10 +171,11 @@ export function createStart(root: HTMLElement, client: SupabaseClient, onBack: (
       button.textContent = visible ? "Ver contraseña" : "Ocultar contraseña";
     }
   });
-  window.addEventListener("popstate", () => {
-    if (root.hidden) return;
+  addLayer(() => {
+    if (root.hidden || step === "inicio") return false;
     if (step === "clave" || step === "cambiada") onBack();
     else show("inicio");
+    return true;
   });
 
   return {
@@ -183,7 +183,6 @@ export function createStart(root: HTMLElement, client: SupabaseClient, onBack: (
     hide() {
       root.hidden = true;
       form.replaceChildren();
-      if (history.state === "start") history.back();
     },
   };
 }
