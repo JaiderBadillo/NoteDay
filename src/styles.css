@@ -73,6 +73,8 @@ aside header { display: none; }
 .more { flex: none; width: 34px; padding: 0; display: grid; place-items: center; border-radius: 8px; color: var(--soft); }
 .more svg { width: 18px; height: 18px; stroke-width: 2.6; }
 aside footer { border-top: 1px solid var(--line); padding-top: 8px; display: grid; }
+#account { display: grid; }
+#account p { margin: 8px 10px 4px; overflow-wrap: anywhere; }
 aside footer button { min-height: 36px; padding: 0 10px; border-radius: 8px; text-align: left; }
 aside footer button:hover { background: var(--raise); }
 #status { margin: 6px 10px 0; font-size: 13px; color: var(--soft); min-height: 1.5em; }
@@ -362,6 +364,7 @@ dialog .fields input, dialog .fields select { min-width: 0; }
   .folder .item svg { width: 24px; height: 24px; }
   .more { width: 44px; margin-right: -12px; }
   aside footer button { min-height: 48px; padding: 0; }
+  #account p { margin: 8px 0 4px; }
   #status { margin: 6px 0 0; }
 
   [data-view="list"] #pane, [data-section="notas"][data-view="note"] :is(aside, nav) { display: none; }

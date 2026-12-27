@@ -12,8 +12,10 @@ import { isAndroid } from "./platform.ts";
 import { isOldSchema, remoteFor, supabase } from "./remote.ts";
 import { createStart } from "./start.ts";
 import { closeAgenda, openAgenda, refreshAgenda, showTasks } from "./tasks.ts";
+import { usernameOf } from "./username.ts";
 
 const LAST_USER = "last-user";
+const LAST_NAME = "last-name"; // Shown also without connection.
 const db = await Database.load("sqlite:noteday.db");
 
 let book: Notebook | undefined;
@@ -84,7 +86,7 @@ async function open(uid: string) {
   start?.hide();
   $("app").hidden = false;
   if (!supabase) return status("Supabase sin configurar: las notas solo se guardan en este dispositivo.");
-  $("logout").hidden = false;
+  $("account").hidden = false;
   // One channel per group: one that asks for a table the server lacks gets nothing at all.
   channels = GROUPS.map((tables) => {
     const channel = supabase!.channel(tables[1]);
@@ -112,32 +114,39 @@ $("logout").addEventListener("click", async () => {
   if (error) fail(error);
 });
 
-let uid: string | undefined;
-const start = supabase && createStart($("start"), supabase, () => uid && open(uid).catch(fail));
+const start =
+  supabase &&
+  createStart($("start"), supabase, () => {
+    start!.hide();
+    $("app").hidden = false;
+  });
+$("change-password").addEventListener("click", () => {
+  $("app").hidden = true;
+  start!.show("clave");
+});
 
 if (supabase && start) {
   supabase.auth.onAuthStateChange((event, session) => {
     // Supabase calls made inside this callback would deadlock, so leave it first.
     setTimeout(async () => {
-      uid = session?.user.id;
-      if (uid) localStorage.setItem(LAST_USER, uid);
-      if (event === "PASSWORD_RECOVERY") {
-        await close().catch(fail);
-        start.show("nueva");
-      } else if (event === "SIGNED_OUT") {
+      if (event === "SIGNED_OUT") {
         localStorage.removeItem(LAST_USER);
+        localStorage.removeItem(LAST_NAME);
         await close().catch(fail);
         start.show("inicio");
-      } else if (uid && start.visible && event !== "INITIAL_SESSION") {
-        if (event === "SIGNED_IN") start.signedIn();
-      } else if (uid) open(uid).catch(fail);
+      } else if (session) {
+        localStorage.setItem(LAST_USER, session.user.id);
+        const name = ($("user").textContent = usernameOf(session.user.email ?? ""));
+        localStorage.setItem(LAST_NAME, name);
+        open(session.user.id).catch(fail);
+      }
     });
   });
   // An expired session cannot be renewed offline; the notes must still open.
   const lastUser = localStorage.getItem(LAST_USER);
+  $("user").textContent = localStorage.getItem(LAST_NAME);
   if (lastUser) open(lastUser).catch(fail);
   else start.show("inicio");
-  start.listen().catch(fail);
 } else {
   open("local").catch(fail);
 }

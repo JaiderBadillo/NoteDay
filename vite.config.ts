@@ -5,10 +5,9 @@ import { readFileSync } from "node:fs";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-// The visible name and the link that opens the app live only in tauri.conf.json.
-const { productName, plugins } = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+// The visible name lives only in tauri.conf.json.
+const { productName } = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 process.env.VITE_APP_NAME = productName;
-process.env.VITE_AUTH_REDIRECT = `${plugins["deep-link"].desktop.schemes[0]}://auth`;
 
 export default defineConfig(() => ({
 

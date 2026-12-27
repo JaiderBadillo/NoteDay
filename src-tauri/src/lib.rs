@@ -46,7 +46,7 @@ pub fn run() {
     }
 
     let builder = tauri::Builder::default();
-    // First, so that a link from an email reaches the window that is already open.
+    // First, so that a link from a notice reaches the window that is already open.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         if let Some(window) = app.get_webview_window("main") {
