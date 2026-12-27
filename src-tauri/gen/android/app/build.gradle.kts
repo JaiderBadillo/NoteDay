@@ -46,6 +46,8 @@ android {
             }
         }
         getByName("release") {
+            // shortcut: the debug key of the PC that builds, so it installs over the versions already handed out; give it a key of its own before publishing to other people.
+            signingConfig = signingConfigs.getByName("debug")
             optimization {
                enable = true
             }
