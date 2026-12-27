@@ -69,8 +69,8 @@ export interface Item {
   category_id: string | null;
   done_at: string | null;
   repeat: string;
-  /** For a payment, what to say under its name; `id` and `day` tell which date it is. */
-  payment?: string;
+  /** For a payment, what to say with its name, and where there is little room; `id` and `day` tell which date it is. */
+  payment?: { full: string; short: string };
 }
 
 const taskItem = (t: Task): Item => ({

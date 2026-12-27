@@ -415,15 +415,16 @@ function row(item: Item, when: string, chip = true) {
   );
 }
 
-const details = (item: Item) => item.payment ?? [timeText(item.start, item.end), item.repeat].filter(Boolean).join(", ");
+const details = (item: Item) => item.payment?.full ?? [timeText(item.start, item.end), item.repeat].filter(Boolean).join(", ");
 
 function paymentItems(from: string, to: string): Item[] {
   if (filter) return [];
   return payments.list.flatMap((p) => dueDays(p, from, to).flatMap((day): Item[] => {
     const recorded = payments.done[paymentKey(p, day)], account = accounts.find((a) => a.id === (recorded ?? p).account_id)?.name ?? "otra cuenta";
     if (recorded === null) return [];
-    const says = recorded ? `${pesos(recorded.amount)} ${p.kind === "gasto" ? "de" : "en"} ${account}, registrado en Dinero` : p.kind === "gasto" ? `Pago de ${pesos(p.amount)} con ${account}` : `Ingreso de ${pesos(p.amount)} a ${account}`;
-    return [{ id: p.id, day, date: day, title: p.title, start: null, end: null, category_id: null, done_at: recorded ? recorded.created_at : null, repeat: "", payment: says }];
+    const short = `${p.kind === "gasto" ? "Pago" : "Ingreso"} de ${pesos((recorded ?? p).amount)}`;
+    const full = recorded ? `${pesos(recorded.amount)} ${p.kind === "gasto" ? "de" : "en"} ${account}, registrado en Dinero` : `${short} ${p.kind === "gasto" ? "con" : "a"} ${account}`;
+    return [{ id: p.id, day, date: day, title: p.title, start: null, end: null, category_id: null, done_at: recorded ? recorded.created_at : null, repeat: "", payment: { full, short } }];
   }));
 }
 
@@ -507,7 +508,7 @@ function drawAgenda(visible: Plan) {
               pressed(
                 el(
                   "button", { onclick: run(() => toggle(item)), key: keyOf(item) },
-                  el("small", { innerHTML: item.day ? LOOP : "" }, item.payment ?? timeText(item.start, item.end)),
+                  el("small", { innerHTML: item.day ? LOOP : "" }, item.payment?.short ?? timeText(item.start, item.end)),
                   el("span", { className: item.done_at ? "done" : "" }, item.title),
                 ),
                 Boolean(item.done_at),
