@@ -41,6 +41,29 @@
             <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->
         </activity>
 
+        <!-- A task of its own, so it opens over the home screen and not over the app. -->
+        <activity
+            android:name=".QuickMoneyActivity"
+            android:exported="false"
+            android:label="@string/money_widget_label"
+            android:theme="@style/Theme.ornoteday.Quick"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode" />
+
+        <receiver
+            android:name=".MoneyWidgetReceiver"
+            android:exported="true"
+            android:label="@string/money_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/money_widget_info" />
+        </receiver>
+
         <receiver
             android:name=".TaskWidgetReceiver"
             android:exported="true"

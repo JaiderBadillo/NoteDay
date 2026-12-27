@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, Window } from "@tauri-apps/api/window";
 import type { Notice, Snapshot } from "./agenda.ts";
+import type { Movement } from "./notebook.ts";
 import { isAndroid } from "./platform.ts";
 
 /** A box ticked in a widget. `day` is set for a day of a routine. */
@@ -19,6 +20,34 @@ interface AndroidAgenda {
   allow(): void;
 }
 const android = (window as { AndroidAgenda?: AndroidAgenda }).AndroidAgenda;
+
+/** What the phone's quick form for expenses and income needs while the app is closed. */
+export interface QuickMoney {
+  user: string;
+  accounts: { id: string; name: string }[];
+  /** The account of the last movement. */
+  last: string;
+  categories: { id: string; name: string; kind: string; color: number; limit: number | null }[];
+  month: string;
+  /** Spent this month in each category with a limit. */
+  spent: Record<string, number>;
+}
+type Quick = Partial<Movement> & { id: string; created_at: string };
+/** Money.kt. As with ticks, each movement stays there until `save` says it is in the database. */
+interface AndroidMoney {
+  save(snapshot: string, handled: string): void;
+  queue(user: string): string;
+}
+const androidMoney = (window as { AndroidMoney?: AndroidMoney }).AndroidMoney;
+export const quickMovements = (user: string): Quick[] => (androidMoney ? JSON.parse(androidMoney.queue(user)) : []);
+
+let moneySent = "";
+export function publishMoney(money: QuickMoney | null, handled: Quick[] = []) {
+  const json = JSON.stringify(money);
+  if (!androidMoney || (json === moneySent && !handled.length)) return;
+  androidMoney.save(json, JSON.stringify(handled.map((m) => m.id)));
+  moneySent = json;
+}
 
 let ticks: Tick[] = [];
 let last: Snapshot | undefined;
@@ -53,17 +82,25 @@ export const canNotify = () => (android ? android.allowed() : allowed);
 /** Android only: asks for the permission, or opens the phone's settings if it can no longer ask. */
 export const askToNotify = () => android?.allow();
 
-export async function listenToWidget(on: { tick: () => void; create: () => void }) {
+/** startup.rs */
+export const startsWithWindows = () => invoke<boolean>("starts_with_windows");
+export const setStartup = (on: boolean) => invoke("set_startup", { on });
+
+/** Looked up on click: that window may not exist yet when this page loads. */
+export const showTasksWindow = async () => (await Window.getByLabel("widget"))?.show();
+
+export async function listenToWidget(on: { tick: () => void; open: (what: "tareas" | "nueva" | "dinero") => void }) {
   if (isAndroid) return;
   await listen("widget-ready", () => last && void emitTo("widget", "agenda", last));
   await listen<Tick>("widget-tick", ({ payload }) => {
     ticks.push(payload);
     on.tick();
   });
-  await listen("widget-create", async () => {
+  await listen<"tareas" | "nueva" | "dinero">("widget-open", async ({ payload }) => {
     const main = getCurrentWindow();
+    await main.show();
     await main.unminimize();
     await main.setFocus();
-    on.create();
+    on.open(payload);
   });
 }

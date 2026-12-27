@@ -286,6 +286,13 @@ export class Notebook {
     return this.#lock(() => this.#insert(table, fields));
   }
 
+  /** Adds a row made outside the page. Asking twice, even after deleting it, adds it once. */
+  addOnce<T extends keyof Listed>(table: T, id: string, created_at: string, fields: Partial<Listed[T]>): Promise<void> {
+    return this.#lock(async () => {
+      if (!(await this.#rows(table, "id = $2", [id])).length) await this.#insert(table, fields, { id, created_at });
+    });
+  }
+
   edit<T extends keyof Listed>(table: T, id: string, fields: Partial<Listed[T]>): Promise<void> {
     return this.#lock(() => this.#update(table, id, { ...fields, dirty: 1 }));
   }

@@ -189,7 +189,17 @@ export interface Snapshot {
   /** Notice times of this device, or null when that notice is off. */
   hoy: string | null;
   man: string | null;
-  days: Record<string, { id: string; day: string | null; title: string; time: string; color: number; done: boolean }[]>;
+  days: Record<string, SnapshotItem[]>;
+}
+export interface SnapshotItem {
+  id: string;
+  day: string | null;
+  title: string;
+  time: string;
+  color: number;
+  done: boolean;
+  /** The day it was done. */
+  on: string | null;
 }
 
 const ROUTINE_DAYS = 35;
@@ -199,11 +209,28 @@ export function snapshot(plan: Plan, categories: Category[], today: string): Sna
   const color = new Map(categories.map((c) => [c.id, c.color]));
   const days: Snapshot["days"] = {};
   const items = [
-    ...plan.tasks.filter((t) => t.due_date && t.due_date >= today).map(taskItem),
+    ...plan.tasks.filter((t) => t.due_date && (t.due_date >= today || isCurrent(t, today))).map(taskItem),
     // shortcut: after 35 days without opening the app the widget stops showing routines; expand them natively if that matters.
     ...routineItems(plan, today, addDays(today, ROUTINE_DAYS)),
   ];
   for (const i of items.sort(byTime))
-    (days[i.date!] ??= []).push({ id: i.id, day: i.day, title: i.title, time: i.start ? timeText(i.start, i.end) : "", color: color.get(i.category_id ?? "") ?? -1, done: Boolean(i.done_at) });
+    (days[i.date!] ??= []).push({ id: i.id, day: i.day, title: i.title, time: i.start ? timeText(i.start, i.end) : "", color: color.get(i.category_id ?? "") ?? -1, done: Boolean(i.done_at), on: i.done_at && dayOf(new Date(i.done_at)) });
   return days;
 }
+
+export type Span = "hoy" | "sem" | "mes";
+export const SPANS: [Span, string, string][] = [["hoy", "Hoy", "No tienes nada para hoy."], ["sem", "Semana", "No queda nada esta semana."], ["mes", "Mes", "No queda nada este mes."]];
+
+/** What the Windows window shows. Days.kt does the same for the Android widget: change both. */
+export function widgetGroups(days: Snapshot["days"], span: Span, today: string): { name: string; items: SnapshotItem[] }[] {
+  const last = span === "hoy" ? today : span === "sem" ? addDays(monday(today), 6) : monthEnd(today);
+  const dates = Object.keys(days).sort();
+  // The snapshot may be from days ago, so it can hold past routines and tasks finished on another day.
+  const late = dates.filter((d) => d < today).flatMap((d) => days[d].filter((i) => !i.day && (!i.done || i.on === today)).map((i) => ({ ...i, time: shortDate(d) })));
+  const name = (d: string) => (d === today ? "Hoy" : d === addDays(today, 1) ? "Mañana" : longDay(d, today));
+  return [
+    { name: "Atrasadas", items: late },
+    ...dates.filter((d) => d >= today && d <= last).map((d) => ({ name: name(d), items: days[d].filter((i) => span === "hoy" || !i.day) })),
+  ].filter((g) => g.items.length);
+}
+const shortDate = (day: string) => `${dayNumber(day)} ${month(day).slice(0, 3)}`;

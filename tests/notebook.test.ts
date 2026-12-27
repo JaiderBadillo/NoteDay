@@ -353,3 +353,18 @@ test("money syncs even when the tasks cannot", async () => {
   await b.book.sync(s.remote);
   assert.equal((await b.book.money()).movements.length, 1);
 });
+
+test("a movement from the phone's widget is added once, and deleting it does not bring it back", async () => {
+  const s = server(), a = device(), b = device();
+  const account = await a.book.add("accounts", { name: "Efectivo", opening: 100 });
+  const id = crypto.randomUUID(), at = "2026-12-26T12:00:00.000Z";
+  const fields = { kind: "gasto", amount: 30, account_id: account, category_id: null, detail: "Pan", day: "2026-12-26" } as const;
+  await Promise.all([a.book.addOnce("movements", id, at, fields), a.book.addOnce("movements", id, at, fields)]);
+  await a.book.sync(s.remote);
+  await b.book.sync(s.remote);
+  const { accounts, movements } = await b.book.money();
+  assert.deepEqual([movements.length, movements[0].id, balance(accounts[0], movements, "2026-12-26")], [1, id, 70]);
+  await a.book.remove("movements", id);
+  await a.book.addOnce("movements", id, at, fields);
+  assert.equal((await a.book.money()).movements.length, 0);
+});

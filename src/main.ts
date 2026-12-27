@@ -1,13 +1,13 @@
 import "./theme.ts";
 import Database from "@tauri-apps/plugin-sql";
-import { Window } from "@tauri-apps/api/window";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { readTaskLink } from "./links.ts";
+import { readMoneyLink, readTaskLink } from "./links.ts";
 import { $, fail, status } from "./dom.ts";
 import { onBack } from "./back.ts";
-import { closeMoney, openMoney, refreshMoney } from "./dinero.ts";
+import { closeMoney, newMovement, openMoney, refreshMoney } from "./dinero.ts";
 import { GROUPS, Notebook, type Remote } from "./notebook.ts";
+import { listenToWidget, showTasksWindow } from "./native.ts";
 import { closeNotebook, flush, onReplaced, openNotebook, refresh } from "./notes.ts";
 import { isAndroid } from "./platform.ts";
 import { isOldSchema, remoteFor, supabase } from "./remote.ts";
@@ -65,7 +65,10 @@ async function sync() {
 
 window.addEventListener("online", sync);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void sync();
+  if (document.hidden) return;
+  void sync();
+  // Not after the sync, which can take long with a bad connection.
+  refreshMoney().catch(fail);
 });
 // Realtime is the fast path; this covers a dropped channel and failed uploads.
 // shortcut: each sync lists every id, about 100 KB after a year of five daily routines; ask only for recent rows if that weighs.
@@ -86,6 +89,7 @@ async function open(uid: string) {
   await openMoney(book, scheduleSync);
   start?.hide();
   $("app").hidden = false;
+  if (wanted) showMoney(wanted);
   if (!supabase) return status("Supabase sin configurar: las notas solo se guardan en este dispositivo.");
   $("account").hidden = false;
   // One channel per group: one that asks for a table the server lacks gets nothing at all.
@@ -163,10 +167,23 @@ onBack(() => {
 
 // --- Links from notices and widgets ---
 
+let wanted: "gasto" | "ingreso" | undefined;
+/** Opens the form for a new movement, now or as soon as the account is open. */
+function showMoney(kind: "gasto" | "ingreso") {
+  wanted = kind;
+  if (!book || $("app").hidden) return;
+  wanted = undefined;
+  go("dinero");
+  // One form is enough, however many times the widget is pressed.
+  if (!document.querySelector("dialog[open]")) newMovement(kind).catch(fail);
+}
+
 const follow = (urls: string[] | null) => {
   for (const url of urls ?? []) {
     const create = readTaskLink(url);
     if (create !== undefined) showTasks(create);
+    const kind = readMoneyLink(url);
+    if (kind) showMoney(kind);
   }
 };
 void onOpenUrl(follow).catch(fail);
@@ -176,9 +193,9 @@ void getCurrent().then(follow, fail);
 
 if (!isAndroid) {
   $("show-widget").hidden = false;
-  // Looked up on click: that window may not exist yet when this page loads.
-  $("show-widget").addEventListener("click", async () => {
-    const widget = await Window.getByLabel("widget");
-    await widget?.show().catch(fail);
-  });
+  $("show-widget").addEventListener("click", () => void showTasksWindow().catch(fail));
+  void listenToWidget({
+    tick: () => void refreshAgenda().catch(fail),
+    open: (what) => (what === "dinero" ? showMoney("gasto") : showTasks(what === "nueva")),
+  }).catch(fail);
 }

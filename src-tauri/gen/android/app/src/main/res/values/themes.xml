@@ -3,4 +3,10 @@
     <style name="Theme.ornoteday" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
     </style>
+    <!-- The quick form of the money widget, over the home screen. -->
+    <style name="Theme.ornoteday.Quick">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>

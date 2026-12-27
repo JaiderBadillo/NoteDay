@@ -3,6 +3,10 @@ mod excel;
 mod notices;
 #[cfg(windows)]
 mod old_name;
+#[cfg(windows)]
+mod startup;
+#[cfg(windows)]
+mod tasks_window;
 
 #[cfg(desktop)]
 use tauri::Manager;
@@ -48,11 +52,11 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
     // First, so that a link from a notice reaches the window that is already open.
-    #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        // Windows may start the tasks when the app is already open.
+        if !args.iter().any(|a| a == startup::TASKS_ONLY) {
+            tasks_window::open_main(app);
         }
     }));
     let builder = builder
@@ -67,7 +71,7 @@ pub fn run() {
         );
 
     #[cfg(windows)]
-    let builder = builder.invoke_handler(tauri::generate_handler![notices::schedule_notices, excel::money_xlsx]);
+    let builder = builder.invoke_handler(tauri::generate_handler![notices::schedule_notices, excel::money_xlsx, startup::starts_with_windows, startup::set_startup]);
     #[cfg(not(windows))]
     let builder = builder.invoke_handler(tauri::generate_handler![excel::money_xlsx]);
 
@@ -85,26 +89,12 @@ pub fn run() {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 app.deep_link().register_all()?;
             }
-            tauri::WebviewWindowBuilder::new(
-                app,
-                "widget",
-                tauri::WebviewUrl::App("widget.html".into()),
-            )
-            .title("Tareas")
-            .inner_size(350.0, 400.0)
-            .decorations(false)
-            .resizable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .build()?;
+            #[cfg(windows)]
+            tasks_window::setup(app, std::env::args().any(|a| a == startup::TASKS_ONLY))?;
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            // The tasks window alone must not keep the app running.
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
-            }
         });
+    #[cfg(windows)]
+    let builder = builder.on_window_event(tasks_window::on_event);
 
     builder
         .run(context)

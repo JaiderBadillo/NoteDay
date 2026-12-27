@@ -9,13 +9,18 @@
     <header data-tauri-drag-region>
       <h1 id="today" data-tauri-drag-region></h1>
       <span id="left" data-tauri-drag-region></span>
-      <button id="hide" type="button" aria-label="Ocultar tareas"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19" /></svg></button>
+      <button id="open" type="button" aria-label="Abrir la app" title="Abrir la app"><svg viewBox="0 0 24 24"><path d="M9 5H5v14h14v-4M13 5h6v6M19 5l-9 9" /></svg></button>
+      <button id="hide" type="button" aria-label="Ocultar tareas" title="Ocultar"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19" /></svg></button>
     </header>
-    <main>
+    <div id="spans" class="tabs" role="group" aria-label="Qué tareas ver"></div>
+    <main id="list">
       <div id="now"></div>
       <section id="next"><h2>Mañana</h2><div></div></section>
     </main>
-    <button id="create" type="button" class="primary">Crear tarea</button>
+    <footer>
+      <button id="create" type="button" class="primary">Crear tarea</button>
+      <button id="money" type="button" class="outlined">Gasto o ingreso</button>
+    </footer>
     <script type="module" src="/src/widget.ts"></script>
   </body>
 </html>

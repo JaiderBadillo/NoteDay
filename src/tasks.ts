@@ -4,7 +4,7 @@ import {
 } from "./agenda.ts";
 import { ask } from "./ask.ts";
 import { $, COLORS, el, fail, fill, freeColor, icon, labelled, more, pressed, run } from "./dom.ts";
-import { askToNotify, canNotify, listenToWidget, pendingTicks, publish } from "./native.ts";
+import { askToNotify, canNotify, pendingTicks, publish, setStartup, showTasksWindow, startsWithWindows } from "./native.ts";
 import { DEFAULT_SETTINGS, type Category, type Note, type Notebook, type Routine, type Settings } from "./notebook.ts";
 import { openNote } from "./notes.ts";
 import { isAndroid, phone } from "./platform.ts";
@@ -156,7 +156,6 @@ document.addEventListener("click", (event) => {
   if ((event.target as Element).closest("button.theme")) void refreshAgenda().catch(fail);
 });
 phone.addEventListener("change", () => draw());
-void listenToWidget({ tick: () => void refreshAgenda().catch(fail), create: () => showTasks(true) }).catch(fail);
 
 // --- Forms ---
 
@@ -549,7 +548,7 @@ function noticePanel() {
       el("p", {}, "Instálala con su instalador y revisa que sus notificaciones estén activadas en la configuración de Windows."),
     );
   const all = el("div", {}, box("notices", "Recibir avisos"), options);
-  const node = el("div", { className: "notices" }, blocked, all);
+  const node = el("div", { className: "notices" }, blocked, all, ...(isAndroid ? [] : [windowPanel()]));
   const paint = () => {
     for (const p of paints) p();
     options.hidden = !settings.notices;
@@ -560,6 +559,30 @@ function noticePanel() {
   };
   paint();
   return { node, paint };
+}
+
+/** The floating window of Windows. The switch belongs to this computer, so Windows itself keeps it. */
+function windowPanel() {
+  const input = el("input", { type: "checkbox", disabled: true });
+  const read = async () => {
+    input.checked = await startsWithWindows();
+    input.disabled = false;
+  };
+  input.addEventListener("change", run(async () => {
+    try {
+      await setStartup(input.checked);
+    } finally {
+      await read();
+    }
+  }));
+  // It can also be turned off in the Task Manager.
+  window.addEventListener("focus", () => void read().catch(fail));
+  void read().catch(fail);
+  return el(
+    "div", { className: "options" }, el("h2", {}, "Ventana de tareas"),
+    el("label", {}, input, el("span", {}, el("strong", {}, "Abrirla al encender el PC"), el("small", {}, "También sigue a la vista cuando cierras la app. Para salir del todo, usa el icono de la app junto al reloj."))),
+    el("button", { className: "outlined", onclick: run(showTasksWindow) }, "Mostrar ventana"),
+  );
 }
 
 function exampleNotice(): [string, string, string] {

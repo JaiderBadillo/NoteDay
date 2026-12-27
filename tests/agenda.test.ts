@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addDays, dayOf, itemsBetween, moment, notices, occurs, reminders, repeatText, snapshot, taskGroups, timeText, weekday, weekTitle, type Plan } from "../src/agenda.ts";
+import { addDays, dayOf, itemsBetween, moment, notices, occurs, reminders, repeatText, snapshot, taskGroups, timeText, weekday, weekTitle, widgetGroups, type Plan, type Span } from "../src/agenda.ts";
 import { DEFAULT_SETTINGS, type Routine, type RoutineDay, type Task } from "../src/notebook.ts";
 
 const task = (title: string, due_date: string | null, more: Partial<Task> = {}): Task =>
@@ -110,7 +110,30 @@ test("texts and widget snapshot", () => {
     ["Todo el día", "12:05 am", "6:00 a 6:30 am", "11:00 am a 1:00 pm", "12:00 pm"]);
   assert.deepEqual([weekTitle("2026-12-21"), weekTitle("2026-12-28"), weekday("2026-12-26")], ["21 al 27 de diciembre", "28 de diciembre al 3 de enero", 5]);
   const s = snapshot(plan([task("lejos", "2027-09-01", { category_id: "c" }), task("ayer", "2026-12-25")], [routine({})]), [{ id: "c", name: "Casa", color: 2 }], "2026-12-26");
-  assert.equal(s["2026-12-25"], undefined);
+  assert.deepEqual(s["2026-12-25"].map((i) => i.title), ["ayer"]);
   assert.deepEqual(s["2027-09-01"].map((i) => [i.title, i.color, i.time]), [["lejos", 2, ""]]);
   assert.equal(s["2026-12-26"][0].time, "6:00 a 6:30 am");
+});
+
+test("the widget groups today, the week and the month", () => {
+  const at = (day: number) => new Date(2026, 11, day, 9).toISOString();
+  const p = plan(
+    [
+      task("vieja", "2026-12-20"), task("vieja hecha hoy", "2026-12-21", { done_at: at(30) }), task("vieja hecha", "2026-12-22", { done_at: at(29) }),
+      task("hoy hecha", "2026-12-30", { done_at: at(30) }), task("jueves", "2026-12-31"), task("domingo", "2027-01-03"), task("lunes", "2027-01-04"),
+    ],
+    [routine({ starts_on: "2026-12-28" })],
+  );
+  const see = (days: ReturnType<typeof snapshot>, span: Span, today: string) => widgetGroups(days, span, today).map((g) => [g.name, ...g.items.map((i) => i.title)].join(": "));
+  const days = snapshot(p, [], "2026-12-30");
+  const late = "Atrasadas: vieja: vieja hecha hoy";
+  // Wednesday: the week crosses into the next year and the month does not.
+  assert.deepEqual(see(days, "hoy", "2026-12-30"), [late, "Hoy: hoy hecha: Rutina"]);
+  assert.deepEqual(see(days, "sem", "2026-12-30"), [late, "Hoy: hoy hecha", "Mañana: jueves", "Domingo 3 de enero de 2027: domingo"]);
+  assert.deepEqual(see(days, "mes", "2026-12-30"), [late, "Hoy: hoy hecha", "Mañana: jueves"]);
+  assert.equal(widgetGroups(days, "hoy", "2026-12-30")[0].items[0].time, "20 dic");
+  // The same snapshot after midnight, with the app closed: yesterday's routine is not overdue and what was done leaves.
+  assert.deepEqual(see(days, "hoy", "2026-12-31"), ["Atrasadas: vieja", "Hoy: jueves: Rutina"]);
+  assert.deepEqual(see(days, "mes", "2027-01-01"), ["Atrasadas: vieja: jueves", "Domingo 3: domingo", "Lunes 4: lunes"]);
+  assert.deepEqual(see(days, "sem", "2027-01-05"), ["Atrasadas: vieja: jueves: domingo: lunes"]);
 });

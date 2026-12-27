@@ -34,6 +34,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(ThemeBridge(), "AndroidTheme")
     webView.addJavascriptInterface(AgendaBridge(), "AndroidAgenda")
+    webView.addJavascriptInterface(MoneyBridge(), "AndroidMoney")
     webView.addJavascriptInterface(BackBridge(), "AndroidBack")
   }
 
@@ -76,6 +77,15 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun allow() = runOnUiThread { askForNotices() }
+  }
+
+  /** src/native.ts */
+  private inner class MoneyBridge {
+    @JavascriptInterface
+    fun save(snapshot: String, handled: String) = Money.save(applicationContext, snapshot, handled)
+
+    @JavascriptInterface
+    fun queue(user: String) = Money.queue(applicationContext, user)
   }
 
   /** Android stops asking after two refusals; from then on only its settings can turn notices on. */

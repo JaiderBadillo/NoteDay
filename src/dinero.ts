@@ -10,6 +10,7 @@ import {
   NO_FILTER, NONE, periodAt, periodTitle, pesos, previousPeriod, readPesos, shortDay, shortMonth, shortPesos, signed, spentIn, totals, workbook,
   type CategoryTotal, type Column, type Filter, type Ledger, type Period, type Unit,
 } from "./money.ts";
+import { publishMoney, quickMovements } from "./native.ts";
 import type { Account, MoneyCategory, Movement, Notebook } from "./notebook.ts";
 import { phone } from "./platform.ts";
 
@@ -68,11 +69,14 @@ export function closeMoney() {
   ledger = EMPTY;
   register.clear();
   draw();
+  publishMoney(null);
 }
 
 export async function refreshMoney() {
   const from = book;
   if (!from) return;
+  const quick = quickMovements(from.uid);
+  for (const { id, created_at, ...fields } of quick) await from.addOnce("movements", id, created_at, fields);
   const next = await from.money();
   if (from !== book) return;
   const now = dayOf(new Date());
@@ -85,7 +89,19 @@ export async function refreshMoney() {
   const state = JSON.stringify([ledger, today]);
   if (state !== drawn) draw();
   drawn = state;
+  const month = monthOf(today);
+  publishMoney({
+    user: from.uid,
+    accounts: byName(ledger.accounts.filter(inUse)).map(({ id, name }) => ({ id, name })),
+    last: lastAccount(),
+    categories: byName(ledger.categories.filter((c) => !c.deleted_at)).map(({ id, name, kind, color, monthly_limit }) => ({ id, name, kind, color, limit: monthly_limit })),
+    month,
+    spent: Object.fromEntries(ledger.categories.filter((c) => c.monthly_limit).map((c) => [c.id, spentIn(ledger.movements, c.id, month)])),
+  }, quick);
+  if (quick.length) changed();
 }
+
+const lastAccount = () => ledger.movements.reduce<Movement | undefined>((a, b) => (a && a.created_at > b.created_at ? a : b), undefined)?.account_id ?? "";
 
 async function edited() {
   await refreshMoney();
@@ -120,8 +136,8 @@ function moneyInput(value: number | null, { negative = false, ...props }: { nega
 }
 
 /** The controls to register or edit a movement; `old` is the one being edited. */
-function movementFields(old?: Movement) {
-  let kind: Movement["kind"] = old?.kind ?? "gasto";
+function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
+  let kind = old?.kind ?? first;
   let category = old?.category_id ?? null;
   const amount = moneyInput(old ? Math.abs(old.amount) : null, { className: "amount" });
   const account = el("select"), target = el("select");
@@ -153,8 +169,7 @@ function movementFields(old?: Movement) {
   );
 
   const options = (select: HTMLSelectElement, keep: string | null, skip = "") => {
-    const last = ledger.movements.reduce<Movement | undefined>((a, b) => (a && a.created_at > b.created_at ? a : b), undefined);
-    const value = select.value || keep || (last?.account_id ?? "");
+    const value = select.value || keep || lastAccount();
     // An archived account still shows in the movements that already use it.
     const list = byName(ledger.accounts.filter((a) => a.id !== skip && (inUse(a) || a.id === keep)));
     select.replaceChildren(...list.map((a) => new Option(a.name, a.id)));
@@ -226,11 +241,13 @@ $("register").addEventListener("submit", (event) => {
     register.amount.focus();
   })();
 });
-$("new-movement").addEventListener("click", run(async () => {
+$("new-movement").addEventListener("click", run(() => newMovement()));
+
+export async function newMovement(kind?: "gasto" | "ingreso") {
   if (!ledger.accounts.some(inUse)) return editAccount();
-  const fields = movementFields();
+  const fields = movementFields(undefined, kind);
   if (await ask({ title: "Registrar un movimiento", content: fields.node, actions: [{ value: "ok", label: "Registrar" }] })) await addMovement(fields.read());
-}));
+}
 
 async function editMovement(movement: Movement) {
   const fields = movementFields(movement);

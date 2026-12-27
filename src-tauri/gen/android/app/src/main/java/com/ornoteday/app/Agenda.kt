@@ -21,9 +21,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One line of `Snapshot` in src/agenda.ts. [day] is set for a routine. */
-class Item(val id: String, val day: String?, val title: String, val time: String, val color: Int, val done: Boolean)
-
 /**
  * The tasks for the widget and the notices while the app is closed: the last snapshot the page
  * saved, plus the boxes ticked in the widget since. It never opens the app's database, because a
@@ -37,7 +34,7 @@ object Agenda {
 
   private fun prefs(context: Context) = context.getSharedPreferences("agenda", Context.MODE_PRIVATE)
   private fun json(context: Context, name: String) = JSONObject(prefs(context).getString(name, null) ?: "{}")
-  private fun dayKey(offset: Int = 0) =
+  fun dayKey(offset: Int = 0) =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().apply { add(Calendar.DATE, offset) }.time)
   private fun time(snapshot: JSONObject, kind: String) = if (snapshot.isNull(kind)) null else snapshot.getString(kind)
 
@@ -53,15 +50,20 @@ object Agenda {
   fun isDark(context: Context) = json(context, "snapshot").optBoolean("dark", true)
 
   @Synchronized
-  fun items(context: Context, offset: Int): List<Item> {
-    val list = json(context, "snapshot").optJSONObject("days")?.optJSONArray(dayKey(offset)) ?: return emptyList()
+  fun days(context: Context): Map<String, List<Item>> {
+    val days = json(context, "snapshot").optJSONObject("days") ?: return emptyMap()
     val ticks = json(context, "ticks")
-    return (0 until list.length()).map { i ->
-      val o = list.getJSONObject(i)
-      val id = o.getString("id")
-      val day = if (o.isNull("day")) null else o.getString("day")
-      val done = ticks.optJSONObject("$id $day")?.getBoolean("done") ?: o.getBoolean("done")
-      Item(id, day, o.getString("title"), o.getString("time"), o.getInt("color"), done)
+    fun text(o: JSONObject, name: String) = if (o.isNull(name)) null else o.getString(name)
+    return days.keys().asSequence().associateWith { key ->
+      val list = days.getJSONArray(key)
+      List(list.length()) { i ->
+        val o = list.getJSONObject(i)
+        val id = o.getString("id")
+        val day = text(o, "day")
+        val tick = ticks.optJSONObject("$id $day")
+        // A version before 0.2 saved neither day.
+        Item(id, day, o.getString("title"), o.getString("time"), o.getInt("color"), (tick ?: o).getBoolean("done"), text(tick ?: o, "on"))
+      }
     }
   }
 
@@ -96,7 +98,7 @@ object Agenda {
 
   @Synchronized
   fun tick(context: Context, id: String, day: String?, done: Boolean) {
-    val tick = JSONObject().put("id", id).put("day", day ?: JSONObject.NULL).put("done", done)
+    val tick = JSONObject().put("id", id).put("day", day ?: JSONObject.NULL).put("done", done).put("on", if (done) dayKey() else JSONObject.NULL)
     prefs(context).edit().putString("ticks", json(context, "ticks").put("$id $day", tick).toString()).commit()
   }
 
@@ -105,7 +107,7 @@ object Agenda {
     for ((kind, offset) in KINDS) if (pending(context, offset).isEmpty()) NotificationManagerCompat.from(context).cancel(kind, 0)
     CoroutineScope(Dispatchers.Default).launch {
       try {
-        TaskWidget.redraw(context)
+        redrawWidgets(context)
       } finally {
         finished()
       }
@@ -115,7 +117,7 @@ object Agenda {
   // --- Notices ---
 
   /** Routines are never announced. */
-  private fun pending(context: Context, offset: Int) = items(context, offset).filter { it.day == null && !it.done }
+  private fun pending(context: Context, offset: Int) = days(context)[dayKey(offset)].orEmpty().filter { it.day == null && !it.done }
 
   /** Shows what is due by now and has not been shown. */
   @Synchronized
