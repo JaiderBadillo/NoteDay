@@ -111,52 +111,66 @@
       </div>
 
       <div id="money" class="screen" data-in="dinero" hidden>
-        <aside aria-label="Registrar un movimiento" class="only-wide"><form id="register"></form></aside>
         <main>
           <header><h1>Dinero</h1><button type="button" class="theme"><svg viewBox="0 0 24 24"><path /></svg></button></header>
           <section>
-            <div id="money-total"><h2>Hoy deberías tener</h2><div><b></b><button id="hide-balances" type="button">*</button></div></div>
-            <p>Es el saldo real de tus cuentas. No cambia con el periodo ni con los filtros.</p>
+            <div class="title">
+              <div id="money-total"><h2>Hoy deberías tener</h2><div><b></b><button id="hide-balances" type="button">*</button></div></div>
+              <div class="row"><button id="money-export" type="button" class="outlined">Exportar a Excel</button><button id="register" type="button" class="primary only-wide">Registrar</button></div>
+            </div>
             <p id="money-later" hidden></p>
             <div id="accounts"></div>
             <div class="row"><button id="new-account" type="button" class="outlined">Agregar cuenta</button><button id="archived" type="button" class="outlined"></button></div>
           </section>
           <section class="month">
-            <div id="units" class="tabs" role="group" aria-label="Periodo"></div>
-            <div class="title"><h2 id="period-name"></h2><div id="period-arrows" class="row">
-              <button id="period-before" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
-              <button id="period-after" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
-            </div></div>
+            <div class="title">
+              <div id="units" class="tabs" role="group" aria-label="Periodo"></div>
+              <div id="period-arrows">
+                <button id="period-before" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
+                <h2 id="period-name"></h2>
+                <button id="period-after" type="button" class="outlined icon"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+              </div>
+            </div>
             <form id="range"></form>
             <div id="shortcuts" class="row"></div>
-            <div id="filter-bar"></div>
-            <button id="open-filters" type="button" class="outlined"></button>
+            <div class="row"><div id="category-filter" class="filters"></div><button id="more-filters" type="button" class="outlined" aria-controls="filter-bar">Más filtros</button></div>
+            <div id="filter-bar" class="filters"></div>
             <div id="active-filters"></div>
-            <dl id="period-totals"></dl>
-            <p id="compared"></p>
           </section>
-          <section id="limits-section">
-            <div class="title"><h2>Límites de cada mes</h2><button id="new-limit" type="button" class="outlined">Poner límite</button></div>
-            <div id="limits"></div>
-          </section>
-          <div class="charts">
-            <section><h2>En qué gastas más</h2><div id="bars"></div></section>
-            <section>
-              <div class="title"><h2 id="months-title"></h2><p class="legend"><i class="in"></i>Ingresos<i class="out"></i>Gastos</p></div>
-              <div id="months"></div>
-              <p id="average"></p>
-              <details><summary>Ver los valores en una tabla</summary><div id="months-table"></div></details>
-            </section>
-          </div>
-          <section>
-            <div class="title">
-              <div class="tabs"><button id="show-list" type="button">Movimientos</button><button id="show-categories" type="button">Por categoría</button></div>
-              <button id="money-export" type="button" class="outlined">Exportar a Excel</button>
-            </div>
-            <div id="list-view">
+          <section id="list" class="fold">
+            <h2><button type="button" aria-controls="list-body"><span>Movimientos</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button></h2>
+            <div id="list-body">
+              <label id="order" class="filters">Orden</label>
               <div id="movements"></div>
             </div>
-            <div id="category-view"></div>
+          </section>
+          <section id="limits" class="fold">
+            <h2><button type="button" aria-controls="limits-body"><span>Límites</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button></h2>
+            <div id="limits-body">
+              <p id="limits-note"></p>
+              <div id="limits-list"></div>
+              <button id="new-limit" type="button" class="outlined">Poner límite</button>
+            </div>
+          </section>
+          <section id="changes" class="fold">
+            <h2><button type="button" aria-controls="changes-body"><span>Qué subió y qué bajó</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button></h2>
+            <div id="changes-body">
+              <p id="changes-note"></p>
+              <div id="bars"></div>
+              <details><summary>Ver los valores en una tabla</summary><div id="category-tables"></div></details>
+            </div>
+          </section>
+          <section id="charts" class="fold">
+            <h2><button type="button" aria-controls="charts-body"><span>Gráficas</span><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button></h2>
+            <div id="charts-body">
+              <div id="headline"><strong></strong><p></p></div>
+              <div id="choices"></div>
+              <div class="title"><h3 id="chart-title"></h3><p id="legend"></p></div>
+              <div id="chart"></div>
+              <p id="chart-note"></p>
+              <div id="day-list"></div>
+              <details id="values"><summary>Ver los valores en una tabla</summary><div id="chart-table"></div></details>
+            </div>
           </section>
         </main>
         <button id="new-movement" type="button" class="fab" aria-label="Registrar un movimiento"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>

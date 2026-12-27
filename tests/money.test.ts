@@ -61,6 +61,7 @@ test("limits warn from 80 % and when passed, only for that category and month", 
   assert.deepEqual([79_999, 80_000, 100_000, 100_001].map((spent) => limitState(spent, 100_000).state), ["bien", "cerca", "cerca", "pasado"]);
   assert.equal(limitState(100_001, 100_000).text, "Te pasaste por $1");
   assert.equal(limitState(100_000, 100_000).text, "Llegaste al límite");
+  assert.deepEqual([99_999, 28_500, 0].map((spent) => [limitState(spent, 100_000).percent, limitState(spent, 100_000).text]), [[99, "Queda el 1 %, $1"], [28, "Queda el 72 %, $71.500"], [0, "Queda el 100 %, $100.000"]]);
   assert.equal(limitHint("Comida", 80_000, 100_000, 30_000).text, "Con este gasto te pasas por $10.000 del límite de Comida.");
   assert.equal(limitHint("Comida", 0, 100_000, 0).text, "Te quedan $100.000 en Comida.");
 });

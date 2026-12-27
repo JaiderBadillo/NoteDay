@@ -128,7 +128,7 @@ export interface Bucket {
   income: number;
   spending: number;
 }
-const isReal = (m: Movement) => m.kind === "gasto" || m.kind === "ingreso";
+export const isReal = (m: Movement) => m.kind === "gasto" || m.kind === "ingreso";
 
 /** Income and spending added up by the first letters of the date: 7 for months, 4 for years. */
 function groupBy(movements: Movement[], letters: 4 | 7) {
@@ -188,6 +188,8 @@ export interface LimitState {
   spent: number;
   limit: number;
   left: number;
+  /** Spent, rounded so that 100 is only said when all of it is. */
+  percent: number;
   state: "bien" | "cerca" | "pasado";
   text: string;
 }
@@ -195,8 +197,9 @@ export interface LimitState {
 export function limitState(spent: number, limit: number): LimitState {
   const left = limit - spent;
   const near = spent * 5 >= limit * 4;
-  const text = left < 0 ? `Te pasaste por ${pesos(-left)}` : left === 0 ? "Llegaste al límite" : near ? `Cerca del límite, te quedan ${pesos(left)}` : `Te quedan ${pesos(left)}`;
-  return { spent, limit, left, state: left < 0 ? "pasado" : near ? "cerca" : "bien", text };
+  const percent = Math[left < 0 ? "ceil" : "floor"]((spent * 100) / limit);
+  const text = left < 0 ? `Te pasaste por ${pesos(-left)}` : left === 0 ? "Llegaste al límite" : `Queda el ${100 - percent} %, ${pesos(left)}`;
+  return { spent, limit, left, percent, state: left < 0 ? "pasado" : near ? "cerca" : "bien", text };
 }
 export const spentIn = (movements: Movement[], category: string, month: string) =>
   sum(movements.filter((m) => m.kind === "gasto" && m.category_id === category && monthOf(m.day) === month).map((m) => m.amount));
