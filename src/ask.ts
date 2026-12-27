@@ -13,6 +13,8 @@ export function ask(options: {
   /** Controls of the caller's own, which it reads itself. */
   content?: HTMLElement;
   cancel?: string;
+  /** Cancelling asks first when there is something to lose, like going back does. */
+  careful?: boolean;
   actions: { value: string; label: string }[];
 }): Promise<{ action: string; values: Record<string, string> } | undefined> {
   const dialog = document.createElement("dialog");
@@ -46,7 +48,7 @@ export function ask(options: {
       button.className = options.actions.length > 2 || i ? "outlined" : "primary";
       return button;
     }),
-    Object.assign(document.createElement("button"), { type: "button", textContent: options.cancel ?? "Cancelar", className: options.actions.length ? "outlined" : "primary", onclick: () => dialog.close("") }),
+    Object.assign(document.createElement("button"), { type: "button", textContent: options.cancel ?? "Cancelar", className: options.actions.length ? "outlined" : "primary", onclick: () => (options.careful ? dialog.dispatchEvent(new Event("dialog-leave", { bubbles: true })) : dialog.close("")) }),
   );
   form.append(buttons);
   dialog.append(form);

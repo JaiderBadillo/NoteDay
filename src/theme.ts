@@ -16,6 +16,7 @@ export function paintTheme() {
     const text = button.querySelector("span");
     if (text) text.textContent = name;
   }
+  document.dispatchEvent(new Event("theme"));
 }
 
 document.addEventListener("click", (event) => {

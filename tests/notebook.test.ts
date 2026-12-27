@@ -368,3 +368,19 @@ test("a movement from the phone's widget is added once, and deleting it does not
   await a.book.addOnce("movements", id, at, fields);
   assert.equal((await a.book.money()).movements.length, 0);
 });
+
+test("a drawing changed on two devices without connection keeps both pictures", async () => {
+  const { a, b, s, id, settle, same } = await pair();
+  const first = await a.book.addImage("data:image/jpeg;base64,AAAA");
+  await a.write(id, "Firma", `![Firma](${first})`);
+  await settle();
+  const ofA = await a.book.addImage("data:image/jpeg;base64,BBBB"), ofB = await b.book.addImage("data:image/jpeg;base64,CCCC");
+  await a.write(id, "Firma", `![Firma](${ofA})`);
+  await b.write(id, "Firma", `![Firma](${ofB})`);
+  await settle();
+  await same();
+  const [copy] = await b.others(id);
+  assert.deepEqual([(await b.find(id)).body, copy.body], [`![Firma](${ofA})`, `![Firma](${ofB})`]);
+  assert.equal(await b.book.image(ofA, s.remote), "data:image/jpeg;base64,BBBB");
+  assert.equal(await a.book.image(ofB, s.remote), "data:image/jpeg;base64,CCCC");
+});

@@ -3,11 +3,13 @@ import { mkdir, writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { ask } from "./ask.ts";
 import { onBack } from "./back.ts";
 import { $, fail, status } from "./dom.ts";
-import { createEditor, type NoteEditor } from "./editor.ts";
+import { toImage } from "./drawing.ts";
+import { createEditor, type NoteEditor, type Placed } from "./editor.ts";
 import { exportFiles } from "./export.ts";
 import { bytesOf, compress } from "./images.ts";
 import type { Folder, Note, Notebook, Remote } from "./notebook.ts";
 import { isAndroid, phone } from "./platform.ts";
+import { draw, forgetDraft, writeDraft } from "./pencil.ts";
 import { createPlan } from "./tasks.ts";
 import { movementsCsv } from "./money.ts";
 import { label, pathOf, search, treeRows, withDescendants } from "./tree.ts";
@@ -277,9 +279,11 @@ function mount(note: Note) {
   editor = createEditor($("body"), $("tools"), {
     body: note.body,
     editable: !note.trashed_at,
+    tableTools: $("table-tools"),
     onChange: touch,
     loadImage: async (src) => book?.image(src, remote),
     onImages: (files, position) => void addImages(files, position),
+    onDraw: (old) => void drawInNote(old).catch(fail),
   });
   drawBar();
 }
@@ -387,6 +391,28 @@ async function addImages(files: File[], position?: number) {
   } catch (error) {
     fail(error);
   }
+}
+
+async function drawInNote(old?: Placed) {
+  const from = book;
+  const note = current?.id;
+  if (!from || !note) return;
+  const key = `${note} ${old?.src ?? ""}`;
+  const result = await draw(key, old?.drawing);
+  if (!result) return;
+  if (result === "remove") return editor?.replaceImage(old!);
+  // Until it is in the note, so a failure does not lose it.
+  writeDraft(key, result);
+  const src = await from.addImage(toImage(result));
+  if (from !== book) return;
+  // A notice or the widget may have opened something else meanwhile.
+  if (current?.id !== note) await openNote(note);
+  if (current?.id !== note || !editor || current.trashed_at) throw new Error("La nota ya no está. Tu dibujo sigue guardado: restáurala y vuelve a tocar el lápiz.");
+  const alt = result.signature ? "Firma" : "Dibujo";
+  if (old) editor.replaceImage(old, src, alt);
+  else editor.insertImage(src, undefined, alt);
+  await flush();
+  forgetDraft();
 }
 
 // --- Export ---

@@ -30,7 +30,7 @@ function closeTop(): boolean {
 
 async function leaveDialog(dialog: HTMLDialogElement) {
   const unsaved = dialog.dataset.start !== undefined && dialog.dataset.start !== contents(dialog);
-  if (unsaved && !(await ask({ title: "¿Descartar lo que escribiste?", actions: [{ value: "ok", label: "Descartar" }], cancel: "Seguir editando" }))) return;
+  if (unsaved && !(await ask({ title: dialog.dataset.discard ?? "¿Descartar lo que escribiste?", actions: [{ value: "ok", label: "Descartar" }], cancel: "Seguir editando" }))) return;
   dialog.close("");
 }
 
@@ -44,6 +44,7 @@ document.addEventListener("dialog-open", (event) => {
   const dialog = event.target as HTMLDialogElement;
   if (dialog.querySelector("button[value]")) dialog.dataset.start = contents(dialog);
 });
+document.addEventListener("dialog-leave", (event) => void leaveDialog(event.target as HTMLDialogElement).catch(fail));
 
 function goBack(): boolean {
   if (performance.now() - last < SAME_PRESS_MS) return true;

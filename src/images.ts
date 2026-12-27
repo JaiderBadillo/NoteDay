@@ -17,3 +17,10 @@ export async function compress(file: File): Promise<string> {
 export function bytesOf(dataUrl: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(dataUrl.split(",")[1]), (c) => c.charCodeAt(0));
 }
+
+export function dataUrlOf(jpeg: Uint8Array): string {
+  let text = "";
+  // In parts, because a call cannot take this many arguments.
+  for (let i = 0; i < jpeg.length; i += 32_768) text += String.fromCharCode(...jpeg.subarray(i, i + 32_768));
+  return `data:image/jpeg;base64,${btoa(text)}`;
+}
