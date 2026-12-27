@@ -2,6 +2,7 @@ import { Editor } from "@tiptap/core";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Selection } from "@tiptap/pm/state";
 import { isInTable } from "@tiptap/pm/tables";
 import { ask } from "./ask.ts";
 import { bounds, type Drawing, render, unpack } from "./drawing.ts";
@@ -149,6 +150,10 @@ function richEditor(element: HTMLElement, tools: HTMLElement, options: Options):
     onUpdate: options.onChange,
   });
 
+  // Something inserted before touching the text goes at the end, not over it.
+  // Straight to the view: opening a note must not count as changing it.
+  editor.view.updateState(editor.state.apply(editor.state.tr.setSelection(Selection.atEnd(editor.state.doc))));
+
   if (options.editable) {
     const all: typeof TOOLS = [...TOOLS, ["Dibujar o firmar", PENCIL, () => options.onDraw(), () => false]];
     const buttons = all.map(([name, path, run, active]) => {
@@ -173,8 +178,10 @@ function richEditor(element: HTMLElement, tools: HTMLElement, options: Options):
     // The editor always ends with an empty line to click on.
     markdown: () => editor.getMarkdown().replace(/\n+$/, ""),
     insertImage(src, position, alt) {
+      // First, because focusing on a phone can write the word being composed, which changes the positions.
+      editor.view.focus();
       const at = outsideTable(editor, Math.min(position ?? editor.state.selection.to, editor.state.doc.content.size));
-      editor.chain().insertContentAt(at, { type: "image", attrs: { src, alt } }).focus().run();
+      editor.chain().insertContentAt(at, { type: "image", attrs: { src, alt } }).run();
     },
     replaceImage(old, src, alt) {
       const { doc } = editor.state;
@@ -185,7 +192,7 @@ function richEditor(element: HTMLElement, tools: HTMLElement, options: Options):
       if (src) editor.commands.command(({ tr }) => Boolean(tr.setNodeMarkup(at, undefined, { src, alt })));
       else editor.commands.deleteRange({ from: at, to: at + 1 });
     },
-    focus: () => editor.commands.focus(),
+    focus: () => editor.commands.focus("start"),
     destroy: () => editor.destroy(),
   };
 }

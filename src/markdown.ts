@@ -40,6 +40,7 @@ const isEmpty = (row?: JSONContent) => !row?.content?.some((cell) => cell.conten
 
 const NoteTable = Table.extend({
   // The wrapper scrolls a wide table sideways. No style attributes: the content policy blocks them.
+  addNodeView: () => null,
   renderHTML: () => ["div", { class: "table" }, ["table", ["tbody", 0]]],
   parseMarkdown(token, helpers) {
     const table = Table.config.parseMarkdown!.call(this as never, token, helpers) as JSONContent;

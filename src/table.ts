@@ -43,10 +43,12 @@ export function addTable(editor: Editor, rows: string[][]) {
     type: "tableRow",
     content: Array.from({ length: width }, (_, c) => ({ type: r ? "tableCell" : "tableHeader", content: [{ type: "paragraph", content: lines(row[c]) }] })),
   }));
+  // First, because focusing on a phone can write the word being composed, which changes the positions.
+  editor.view.focus();
   const { $to } = editor.state.selection;
   const after = $to.depth ? $to.after(1) : $to.pos;
   const from = $to.depth === 1 && !$to.parent.content.size ? $to.before(1) : after;
-  editor.chain().insertContentAt({ from, to: after }, { type: "table", content }).setTextSelection(from + 4).focus().scrollIntoView().run();
+  editor.chain().insertContentAt({ from, to: after }, { type: "table", content }).setTextSelection(from + 4).scrollIntoView().run();
 }
 
 /** Where a picture can go: a Markdown cell cannot hold one. */

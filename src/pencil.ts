@@ -61,8 +61,8 @@ export async function draw(key: string, before?: Drawing): Promise<Drawing | "re
       }),
       choice("tool", "Herramienta", [["Lápiz", "Lápiz"], ["Borrador", "Borrador"]], 0, (i) => (erasing = Boolean(i))),
       choice("pen-size", "Grosor", SIZES.map(([name, width]) => [name, el("i", { className: `dot s${width}` })] as const), 1, (i) => (size = i)),
-      choice("pen-color", "Color", INKS.map(([name], i) => [name, el("i", { className: `ink i${i}` })] as const), 0, (i) => (color = i)),
       el("div", { className: "row" }, undo, redo, clear),
+      choice("pen-color", "Color", INKS.map(([name], i) => [name, el("i", { className: `ink i${i}` })] as const), 0, (i) => (color = i)),
     ),
     stage,
     note,
@@ -148,7 +148,8 @@ export async function draw(key: string, before?: Drawing): Promise<Drawing | "re
       const n = points.length;
       if (n && Math.hypot(x - points[n - 3], y - points[n - 2]) < 1) continue;
       // A mouse and a finger do not press; a stylus goes from half to one and a half times the size.
-      points.push(x, y, step.pointerType === "pen" && step.pressure ? 0.5 + step.pressure : 1);
+      // Lifted, it reports none, and the end keeps the thickness it had.
+      points.push(x, y, step.pointerType !== "pen" ? 1 : step.pressure || !n ? 0.5 + step.pressure : points[n - 1]);
       paintStroke(context, live!.stroke, ink(), n / 3);
     }
   }
@@ -158,6 +159,8 @@ export async function draw(key: string, before?: Drawing): Promise<Drawing | "re
   });
   canvas.addEventListener("pointerup", (event) => {
     if (event.pointerId !== live?.id) return;
+    // A fast stroke can end far from the last movement that was reported.
+    extend(event);
     const { stroke } = live;
     live = undefined;
     finishStroke(context, stroke, ink());
