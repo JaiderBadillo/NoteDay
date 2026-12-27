@@ -24,6 +24,15 @@ pub struct Notice {
     at: i64,
     title: String,
     body: String,
+    /// Where pressing it goes, inside the links of the app.
+    open: String,
+    buttons: Vec<Button>,
+}
+
+#[derive(Deserialize)]
+struct Button {
+    link: String,
+    label: String,
 }
 
 #[derive(Serialize)]
@@ -113,10 +122,15 @@ fn time(ms: i64) -> DateTime {
 }
 
 fn xml(id: &str, notice: &Notice) -> String {
-    let (tag, title, body) = (escape(&notice.tag), escape(&notice.title), escape(&notice.body));
+    let (tag, title, body, open) = (escape(&notice.tag), escape(&notice.title), escape(&notice.body), escape(&notice.open));
+    let buttons: String = notice
+        .buttons
+        .iter()
+        .map(|b| format!(r#"<action activationType="protocol" arguments="{id}://{}" content="{}"/>"#, escape(&b.link), escape(&b.label)))
+        .collect();
     // Windows handles the reminder itself, so it works with the app closed; the time has to be a list.
     format!(
-        r#"<toast activationType="protocol" launch="{id}://tareas"><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual><actions><input id="{tag}" type="selection" defaultInput="60"><selection id="60" content="1 hora"/></input><action activationType="protocol" arguments="{id}://tareas" content="Ver tareas"/><action activationType="system" arguments="snooze" hint-inputId="{tag}" content="Recordar en 1 hora"/></actions></toast>"#
+        r#"<toast activationType="protocol" launch="{id}://{open}"><visual><binding template="ToastGeneric"><text>{title}</text><text>{body}</text></binding></visual><actions><input id="{tag}" type="selection" defaultInput="60"><selection id="60" content="1 hora"/></input>{buttons}<action activationType="system" arguments="snooze" hint-inputId="{tag}" content="Recordar en 1 hora"/></actions></toast>"#
     )
 }
 
@@ -149,6 +163,8 @@ mod tests {
             at: 4_102_444_800_000, // 2100
             title: "t".into(),
             body: "b".into(),
+            open: "tareas".into(),
+            buttons: vec![],
         };
         let scheduled = || {
             let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app).unwrap();
@@ -183,11 +199,21 @@ mod tests {
             at: 0,
             title,
             body: String::new(),
+            open: "dinero".into(),
+            buttons: vec![Button {
+                link: "pago/x/2026-12-27".into(),
+                label: "Ya lo \"pagué\"".into(),
+            }],
         };
         let toast = XmlDocument::new().unwrap();
         toast.LoadXml(&HSTRING::from(xml("com.example.app", &notice))).unwrap();
         let text = toast.SelectSingleNode(&HSTRING::from("//text")).unwrap().InnerText().unwrap();
         assert_eq!(text.to_string(), "<b>\"Pagar\" & 'luz'</b>   ñ 🧾");
+        let read = |path: &str| toast.SelectSingleNode(&HSTRING::from(path)).unwrap().InnerText().unwrap().to_string();
+        // Pressing the notice itself never records anything.
+        assert_eq!(read("/toast/@launch"), "com.example.app://dinero");
+        assert_eq!(read("//action/@arguments"), "com.example.app://pago/x/2026-12-27");
+        assert_eq!(read("//action/@content"), "Ya lo \"pagué\"");
         // 1970 in Windows time.
         assert_eq!(time(0).UniversalTime, 116_444_736_000_000_000);
     }

@@ -3,5 +3,8 @@
     <string name="money_widget_label">Gasto o ingreso rápido</string>
     <string name="notices">Tareas que vencen</string>
     <string name="see_tasks">Ver tareas</string>
+    <string name="see_money">Ver en Dinero</string>
+    <string name="paid">Ya lo pagué</string>
+    <string name="arrived">Ya llegó</string>
     <string name="remind_later">Recordar en 1 hora</string>
 </resources>

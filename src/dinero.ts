@@ -13,7 +13,8 @@ import {
   type Bucket, type CategoryTotal, type Column, type Filter, type Ledger, type MovementRow, type Period, type Unit,
 } from "./money.ts";
 import { publishMoney, quickMovements } from "./native.ts";
-import type { Account, MoneyCategory, Movement, Notebook } from "./notebook.ts";
+import type { Account, MoneyCategory, Movement, Notebook, Payment, Payments } from "./notebook.ts";
+import { type Due, dueText, keyOf, knownDays, nextDay, nextText, overLimit, perMonth, REPEATS, skipText, waiting } from "./payments.ts";
 import { phone } from "./platform.ts";
 
 const WARNING = icon("M12 4L2.5 20h19zM12 10v4M12 17v.1");
@@ -30,10 +31,19 @@ const PAGE = 200;
 const LAST_PERIOD = "money-period";
 const HIDDEN = "money-hidden";
 const LOOK = "money-look";
+const NO_PAYMENTS: Payments = { list: [], done: {} };
+/** Dates waiting for an answer that are shown until someone asks for all of them. */
+const FEW = 3;
 
 let book: Notebook | undefined;
 let changed = () => {};
 let ledger = EMPTY;
+let payments = NO_PAYMENTS;
+/** Amounts typed for dates that still wait, by `keyOf`. */
+let typed: Record<string, number | null> = {};
+let allWaiting = false;
+/** What was just answered, and how to take it back. */
+let answered: { text: string; undo?: () => Promise<void> } | undefined;
 let today = dayOf(new Date());
 let period = periodAt("mes", today);
 /** Its dates stay open: the period has them. */
@@ -74,6 +84,9 @@ export async function openMoney(notebook: Notebook, onChanged: () => void) {
 export function closeMoney() {
   book = undefined;
   ledger = EMPTY;
+  payments = NO_PAYMENTS;
+  typed = {};
+  answered = undefined;
   opened = [];
   draw();
   publishMoney(null);
@@ -84,15 +97,16 @@ export async function refreshMoney() {
   if (!from) return;
   const quick = quickMovements(from.uid);
   for (const { id, created_at, ...fields } of quick) await from.addOnce("movements", id, created_at, fields);
-  const next = await from.money();
-  if (from !== book) return;
   const now = dayOf(new Date());
+  const next = await from.money(), nextPayments = await from.payments(knownDays(now));
+  if (from !== book) return;
   if (now !== today) {
     if ((period.unit === "mes" || period.unit === "año") && period.from === periodAt(period.unit, today).from) period = periodAt(period.unit, now);
     today = now;
   }
   ledger = next;
-  const state = JSON.stringify([ledger, today]);
+  payments = nextPayments;
+  const state = JSON.stringify([ledger, payments, today]);
   if (state !== drawn) draw();
   drawn = state;
   const month = monthOf(today);
@@ -155,6 +169,8 @@ function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
   const hint = el("p", { className: "hint" });
   hint.setAttribute("role", "status");
   const kinds = el("div", { className: "tabs" });
+  const repeat = el("select", {}, new Option("No se repite", ""), ...REPEATS.map(([id, name]) => new Option(name, id)));
+  const repeatBox = el("label", {}, "Se repite", repeat, el("small", {}, "Cada vez te preguntamos antes de registrarlo."));
   const create = run(async () => {
     const name = other.value.trim();
     if (!name || !book || (kind !== "gasto" && kind !== "ingreso")) return;
@@ -187,6 +203,7 @@ function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
     target.setCustomValidity(kind === "traslado" && !target.value ? "Para un traslado necesitas dos cuentas." : "");
     const chosen = kind === "gasto" ? categoryOf(category) : undefined;
     const limit = chosen?.monthly_limit;
+    repeatBox.querySelector("small")!.hidden = !repeat.value;
     hint.hidden = !limit || !day.value;
     if (hint.hidden) return hint.replaceChildren();
     const spent = spentIn(ledger.movements.filter((m) => m.id !== old?.id), chosen!.id, monthOf(day.value));
@@ -201,6 +218,7 @@ function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
     options(target, old?.to_account_id ?? null, account.value);
     targetBox.hidden = kind !== "traslado";
     categories.hidden = kind !== "gasto" && kind !== "ingreso";
+    repeatBox.hidden = Boolean(old) || categories.hidden;
     const list = liveCategories(kind);
     const kept = categoryOf(old?.category_id ?? null);
     if (kept?.deleted_at && kept.kind === kind) list.push(kept);
@@ -214,11 +232,12 @@ function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
   const node = el("div", { className: "movement", oninput: check });
   // Only the sign tells an adjustment apart, so its value and account stay as they are.
   if (kind === "ajuste") node.append(wrap("Detalle", detail), wrap("Fecha", day));
-  else node.append(kinds, wrap("Valor", amount.input), accountBox, targetBox, wrap("Detalle", detail), categories, hint, wrap("Fecha", day));
+  else node.append(kinds, wrap("Valor", amount.input), accountBox, targetBox, wrap("Detalle", detail), categories, hint, wrap("Fecha", day), repeatBox);
   paint();
   if (kind === "ajuste") for (const field of [amount.input, account, target]) field.setCustomValidity("");
   return {
     node,
+    repeat: () => (repeatBox.hidden ? "" : repeat.value) as Payment["repeat"] | "",
     read: (): Partial<Movement> => old?.kind === "ajuste" ? { detail: detail.value.trim(), day: day.value } : {
       kind, amount: amount.read()!, detail: detail.value.trim(), day: day.value,
       account_id: account.value, to_account_id: kind === "traslado" ? target.value : null, category_id: category,
@@ -226,9 +245,22 @@ function movementFields(old?: Movement, first: Movement["kind"] = "gasto") {
   };
 }
 
-async function addMovement(fields: Partial<Movement>) {
-  const id = await book?.add("movements", fields);
-  await edited();
+async function addMovement(fields: Partial<Movement>, repeat: Payment["repeat"] | "" = "") {
+  if (!book) return;
+  let id: string | undefined;
+  if (repeat) {
+    const { kind, amount, account_id, category_id, detail, day } = fields as Movement;
+    const payment = {
+      title: detail || (category_id && categoryOf(category_id)?.name) || NAMES[kind], kind: kind as Payment["kind"], amount, account_id, category_id, varies: 0, repeat, starts_on: day, notice: 1,
+    };
+    const added = { ...payment, id: await book.add("payments", payment) };
+    await book.recordPayment(added, day, { amount, day, detail });
+    await edited();
+    id = payments.done[keyOf(added, day)]?.id;
+  } else {
+    id = await book.add("movements", fields);
+    await edited();
+  }
   // So that the new one is in the list.
   if (!inside(period, fields.day!)) setPeriod(periodAt("mes", fields.day!));
   if (!matching(ledger, filter).some((m) => m.id === id)) setFilter(NO_FILTER);
@@ -239,7 +271,7 @@ for (const id of ["register", "new-movement"]) $(id).addEventListener("click", r
 export async function newMovement(kind?: "gasto" | "ingreso") {
   if (!ledger.accounts.some(inUse)) return editAccount();
   const fields = movementFields(undefined, kind);
-  if (await ask({ title: "Registrar un movimiento", content: fields.node, actions: [{ value: "ok", label: "Registrar" }] })) await addMovement(fields.read());
+  if (await ask({ title: "Registrar un movimiento", content: fields.node, actions: [{ value: "ok", label: "Registrar" }] })) await addMovement(fields.read(), fields.repeat());
 }
 
 async function editMovement(movement: Movement) {
@@ -357,6 +389,168 @@ async function editLimit(category?: MoneyCategory) {
   await edited();
 }
 $("new-limit").addEventListener("click", run(() => editLimit()));
+
+// --- Payments that repeat ---
+
+async function editPayment(old?: Payment) {
+  if (!book) return;
+  if (!ledger.accounts.some(inUse)) return editAccount();
+  let kind = old?.kind ?? "gasto";
+  const next = old ? nextDay(payments, old) : addMonths(monthOf(today), 1) + "-01";
+  const title = el("input", { required: true, maxLength: 300, placeholder: "Arriendo, internet, sueldo", value: old?.title ?? "" });
+  const amount = moneyInput(old?.amount ?? null);
+  const category = el("select"), accountName = el("span");
+  const accounts = byName(ledger.accounts.filter(inUse));
+  const account = el("select", { required: true }, ...accounts.map((a) => new Option(a.name, a.id)));
+  account.value = accounts.some((a) => a.id === (old?.account_id ?? lastAccount())) ? old?.account_id ?? lastAccount() : accounts[0].id;
+  const repeat = el("select", {}, ...REPEATS.map(([id, name]) => new Option(name, id)));
+  repeat.value = old?.repeat ?? "mensual";
+  // A mistyped year would leave hundreds of dates waiting.
+  const day = el("input", { type: "date", required: true, value: next, min: next < addDays(today, -366) ? next : addDays(today, -366), max: "2199-12-31" });
+  const varies = el("input", { type: "checkbox", checked: Boolean(old?.varies) }), notice = el("input", { type: "checkbox", checked: old?.notice !== 0 });
+  const tick = (box: HTMLElement, text: string, note: string) => el("label", { className: "tick" }, box, el("span", {}, text, el("small", {}, note)));
+  const kinds = el("div", { className: "tabs" });
+  const paint = () => {
+    fill(kinds, ...KINDS.slice(0, 2).map(([id, name]) => pressed(el("button", { key: id, onclick: () => { kind = id as Payment["kind"]; paint(); } }, name), kind === id)));
+    accountName.textContent = kind === "gasto" ? "Lo pagas con" : "Entra a";
+    const list = liveCategories(kind), chosen = category.value || old?.category_id;
+    category.replaceChildren(new Option("Sin categoría", ""), ...list.map((c) => new Option(c.name, c.id)));
+    category.value = list.some((c) => c.id === chosen) ? chosen! : "";
+  };
+  paint();
+  const check = () => amount.input.setCustomValidity(amount.read() ? "" : "Escribe un valor mayor que cero.");
+  check();
+  const answer = await ask({
+    title: old ? `Cambiar ${old.title}` : "Agregar pago",
+    ...(old && { text: "Cambia lo que falta por venir. Lo que ya registraste se queda igual." }),
+    content: el(
+      "div", { className: "movement", oninput: check }, kinds, wrap("Nombre", title), wrap("Valor", amount.input), wrap("Categoría", category), el("label", {}, accountName, account),
+      wrap("Se repite", repeat), wrap("Próxima fecha", day),
+      tick(varies, "El valor cambia cada vez, como un recibo", "Te sugerimos el último que registraste."),
+      tick(notice, "Avisarme", "El día anterior y el mismo día, a las horas de los avisos de tus tareas."),
+    ),
+    actions: [{ value: "ok", label: "Guardar" }, ...(old ? [{ value: "delete", label: "Quitar este pago" }] : [])],
+  });
+  if (!answer || !book) return;
+  if (answer.action === "delete") {
+    if (!(await ask({ title: `¿Quitar ${old!.title}?`, text: "Deja de aparecer desde ahora, también lo que falta por confirmar. Lo que ya registraste se conserva.", actions: [{ value: "ok", label: "Quitar pago" }] }))) return;
+    await book?.remove("payments", old!.id);
+  } else {
+    const fields = { title: title.value.trim(), kind, amount: amount.read()!, category_id: category.value || null, account_id: account.value, varies: Number(varies.checked), notice: Number(notice.checked) };
+    if (!fields.title || !fields.amount || !day.value) return;
+    // Without a change here, a 31 that shows as 28 February must still come back to 31.
+    const moved = !old || repeat.value !== old.repeat || day.value !== next;
+    const dates = moved ? { repeat: repeat.value as Payment["repeat"], starts_on: day.value } : {};
+    if (old) await book.edit("payments", old.id, { ...fields, ...dates });
+    else await book.add("payments", { ...fields, ...dates });
+  }
+  typed = {};
+  answered = undefined;
+  await edited();
+}
+$("new-payment").addEventListener("click", run(() => editPayment()));
+
+const usable = (p: Payment) => ledger.accounts.some((a) => a.id === p.account_id && inUse(a));
+/** The money left on its date, or today if it was paid before. */
+const recordedOn = (day: string) => (day < today ? day : today);
+
+async function answer({ payment, day }: Due, record: boolean, once = false) {
+  if (!book) return;
+  if (record && !usable(payment)) return editPayment(payment);
+  const key = keyOf(payment, day), amount = typed[key] ?? payment.amount;
+  if (record && (key in typed && !typed[key])) return void $("waiting").querySelector<HTMLInputElement>(`[data-key="${key} amount"]`)?.reportValidity();
+  if (record && !(await book.recordPayment(payment, day, { amount, day: recordedOn(day) }, once))) answered = { text: `${payment.title} ya se había registrado o deshecho. No se registró otra vez.` };
+  else {
+    if (!record) await book.skipPayment(payment, day);
+    const to = book;
+    answered = {
+      text: `${record ? "Registraste" : "Saltaste"} ${payment.title}.`,
+      undo: async () => {
+        await to.undoPayment(payment, day);
+        answered = undefined;
+        await edited();
+      },
+    };
+  }
+  delete typed[key];
+  await edited();
+  const left = payments.list.find((p) => p.id === payment.id);
+  if (left && answered?.undo) answered.text += nextText(nextDay(payments, left), today);
+  drawWaiting();
+  $("payment-done").querySelector("button")?.focus();
+}
+
+function drawWaiting() {
+  const list = waiting(payments, "", today), shown = allWaiting ? list : list.slice(0, FEW);
+  $("payment-done").hidden = !answered;
+  fill($("payment-done"), ...(answered ? [el("span", {}, answered.text), ...(answered.undo ? [el("button", { className: "link", key: "undo", onclick: run(answered.undo) }, "Deshacer")] : [])] : []));
+  $("waiting").hidden = !list.length;
+  fill(
+    $("waiting"), el("h3", {}, "Por confirmar"),
+    ...shown.map((due) => {
+      const { payment: p, day } = due, key = keyOf(p, day), category = categoryOf(p.category_id);
+      const amount = moneyInput(key in typed ? typed[key] : p.amount, { key: `${key} amount`, className: "amount" });
+      const warning = el("span", { className: "hint pasado" });
+      const check = () => {
+        const n = amount.read();
+        amount.input.setCustomValidity(n ? "" : "Escribe un valor mayor que cero.");
+        const text = p.kind === "gasto" && category ? overLimit(category.name, spentIn(ledger.movements, category.id, monthOf(day)), category.monthly_limit, n ?? 0) : "";
+        warning.hidden = !text;
+        warning.replaceChildren(el("i", { innerHTML: WARNING }), text);
+      };
+      amount.input.addEventListener("input", () => { typed[key] = amount.read(); check(); });
+      check();
+      const account = ledger.accounts.find((a) => a.id === p.account_id);
+      return el(
+        "div", {},
+        el("span", { className: "what" }, el("strong", {}, p.title), el("small", {}, [dueText(due, today), ...(category ? [category.name] : []), account && usable(p) ? account.name : "elige otra cuenta"].join(", ")), warning),
+        labelled(amount.input, `Valor de ${p.title}`),
+        el(
+          "span", { className: "row" }, labelled(el("button", { className: "primary", key: `${key} yes`, onclick: run(() => answer(due, true)) }, "Registrar"), `Registrar ${p.title}, ${dueText(due, today).toLowerCase()}`),
+          labelled(el("button", { className: "outlined", key: `${key} no`, onclick: run(() => answer(due, false)) }, skipText(p)), `${skipText(p)}: ${p.title}, ${dueText(due, today).toLowerCase()}`),
+        ),
+      );
+    }),
+    ...(list.length > FEW ? [el("button", { className: "outlined", key: "all waiting", onclick: () => { allWaiting = !allWaiting; drawWaiting(); } }, allWaiting ? "Ver menos" : `Ver los ${list.length} por confirmar`)] : []),
+  );
+}
+
+function drawPayments() {
+  const late = waiting(payments, "", today).length;
+  const list = payments.list.map((payment) => ({ payment, day: nextDay(payments, payment) })).sort((a, b) => a.day.localeCompare(b.day) || a.payment.title.localeCompare(b.payment.title, "es"));
+  const when = (day: string) => `${shortDay(day)}${day.slice(0, 4) === today.slice(0, 4) ? "" : ` ${day.slice(0, 4)}`}`;
+  const body = () => {
+    const sum = perMonth(payments.list);
+    $("payments-sum").textContent = !list.length ? "Agrega el arriendo, el internet o tu sueldo y aquí te los recordamos."
+      : `Cada mes ${[...(sum.out ? [`salen ${pesos(sum.out)}`] : []), ...(sum.in ? [`entran ${pesos(sum.in)}`] : [])].join(" y ")}. Cuentan en tu dinero cuando los registras.`;
+    fill($("payments-list"), ...list.map(({ payment: p, day }) => labelled(el(
+      "button", { className: "entry", key: p.id, onclick: run(() => editPayment(p)) },
+      el("span", { className: "what" }, el("span", {}, p.title), el("small", {}, [when(day), REPEATS.find(([id]) => id === p.repeat)![1].toLowerCase(), ledger.accounts.find((a) => a.id === p.account_id)?.name ?? "sin cuenta", ...(p.varies ? ["valor variable"] : [])].join(", "))),
+      el("span", { className: "ends" }, el("strong", {}, signed(p.kind === "gasto" ? -p.amount : p.amount)), el("small", {}, day <= today ? "Por confirmar" : dueText({ payment: p, day }, today))),
+    ), `Cambiar ${p.title}, ${when(day)}, ${pesos(p.amount)}`)));
+  };
+  return { short: late ? `${late} por confirmar` : list.length ? `Sigue ${list[0].payment.title}, ${when(list[0].day)}` : "Ninguno", body };
+}
+
+/** Opens the payments, from the agenda or a notice. */
+export function showWaiting() {
+  if (look.folded.includes("list")) setLook({ folded: look.folded.filter((id) => id !== "list") });
+  $("list").scrollIntoView();
+}
+
+/** "Ya lo pagué" in a notice. Asks for the amount if it changes each time. */
+export async function payFromNotice(id: string, day: string) {
+  await refreshMoney();
+  const payment = payments.list.find((p) => p.id === id);
+  allWaiting = true;
+  answered = !payment ? { text: "Ese pago ya no está en tu lista." } : keyOf(payment, day) in payments.done ? { text: `${payment.title} ya estaba ${payments.done[keyOf(payment, day)] ? "registrado" : "saltado"}.` } : undefined;
+  showWaiting();
+  if (payment && !answered && !payment.varies && usable(payment)) await answer({ payment, day }, true, true);
+  else {
+    drawWaiting();
+    $("waiting").querySelector<HTMLElement>(`[data-key="${id} ${day} amount"]`)?.focus();
+  }
+}
 
 // --- Period ---
 
@@ -488,8 +682,8 @@ function paintFilters() {
 
 // --- Drawing ---
 
-/** Four sections that can be hidden. Hidden, one line still tells the most important of each. */
-const FOLDS = ["list", "limits", "changes", "charts"] as const;
+/** The sections that can be hidden. Hidden, one line still tells the most important of each. */
+const FOLDS = ["list", "limits", "payments", "changes", "charts"] as const;
 type Fold = (typeof FOLDS)[number];
 type Chart = "linea" | "barras" | "calendario";
 /** Of this device only. */
@@ -520,8 +714,11 @@ function draw() {
   const all = matching(ledger, filter);
   const here = within(all, period);
   const sections: Record<Fold, () => { short: string; body: () => void }> = {
-    list: () => ({ short: times(here.length), body: () => drawMovements(here) }),
-    limits: drawLimits, changes: () => drawChanges(all, here), charts: () => drawCharts(all, here),
+    list: () => {
+      const late = look.folded.includes("list") ? waiting(payments, "", today).length : 0;
+      return { short: `${late ? `${late} por confirmar, ` : ""}${times(here.length)}`, body: () => { drawWaiting(); drawMovements(here); } };
+    },
+    limits: drawLimits, payments: drawPayments, changes: () => drawChanges(all, here), charts: () => drawCharts(all, here),
   };
   for (const id of FOLDS) {
     const section = $(id), button = section.querySelector("h2 button")!, folded = look.folded.includes(id);

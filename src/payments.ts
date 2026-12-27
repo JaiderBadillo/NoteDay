@@ -67,3 +67,6 @@ export function overLimit(name: string, spent: number, limit: number | null | un
   const over = limit ? spent + amount - limit : 0;
   return over > 0 ? `Con este pago te pasas ${pesos(over)} del límite de ${name}.` : "";
 }
+
+/** The dates whose state is read. shortcut: one paid more than 400 days ahead still shows as waiting; read more if someone does that. */
+export const knownDays = (today: string) => (p: Payment) => dueDays(p, p.starts_on, addDays(today, 400));

@@ -1,23 +1,29 @@
 import {
-  addDays, dayNumber, dayOf, DAYS, itemsBetween, longDay, moment, monday, noticeFor, notices, reminders, repeatText, snapshot, taskGroups, timeText, undated, weekTitle,
+  addDays, byTime, dayNumber, dayOf, DAYS, itemsBetween, longDay, moment, monday, noticeFor, notices, reminders, repeatText, snapshot, taskGroups, timeText, undated, weekTitle,
   type Item, type Notice, type Plan, type View,
 } from "./agenda.ts";
 import { ask } from "./ask.ts";
 import { $, COLORS, el, fail, fill, freeColor, icon, labelled, more, pressed, run } from "./dom.ts";
 import { askToNotify, canNotify, pendingTicks, publish, setStartup, showTasksWindow, startsWithWindows } from "./native.ts";
-import { DEFAULT_SETTINGS, type Category, type Note, type Notebook, type Routine, type Settings } from "./notebook.ts";
+import { showWaiting } from "./dinero.ts";
+import { DEFAULT_SETTINGS, type Account, type Category, type Note, type Notebook, type Payments, type Routine, type Settings } from "./notebook.ts";
 import { openNote } from "./notes.ts";
+import { announced, dueDays, keyOf as paymentKey, knownDays } from "./payments.ts";
+import { pesos } from "./money.ts";
 import { isAndroid, phone } from "./platform.ts";
 
 const LOOP = icon("M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3");
 const VIEWS: [View, string][] = [["todas", "Todas"], ["hoy", "Hoy"], ["man", "Mañana"], ["sem", "Esta semana"], ["prox", "Próxima semana"], ["mes", "Este mes"]];
-const EMPTY = { hoy: null, man: null, days: {} };
+const EMPTY = { hoy: null, man: null, days: {}, payments: [] };
+const NO_PAYMENTS: Payments = { list: [], done: {} };
 
 export type Section = "notas" | "tareas" | "agenda" | "dinero";
 
 let book: Notebook | undefined;
 let changed = () => {};
 let plan: Plan = { tasks: [], routines: [], routineDays: [] };
+let payments = NO_PAYMENTS;
+let accounts: Account[] = [];
 let categories: Category[] = [];
 let settings: Settings = DEFAULT_SETTINGS;
 let today = dayOf(new Date());
@@ -66,7 +72,7 @@ export async function openAgenda(notebook: Notebook, onChanged: () => void) {
   if (book !== notebook) return;
   // Windows drops a notice whose time passed while the computer was off.
   const missed = !isAndroid && settings.notices && settings.windows && settings.today && Date.now() > moment(today, settings.today_at);
-  const notice = missed && localStorage.getItem("summary-seen") !== today && noticeFor(plan.tasks, "hoy", today);
+  const notice = missed && localStorage.getItem("summary-seen") !== today && noticeFor(plan.tasks, "hoy", today, announced(payments, today));
   if (notice && !shown.includes(notice.tag)) {
     summary = notice;
     draw();
@@ -80,6 +86,7 @@ export async function closeAgenda() {
   await refreshAgenda();
   book = undefined;
   plan = { tasks: [], routines: [], routineDays: [] };
+  payments = NO_PAYMENTS;
   categories = [];
   settings = DEFAULT_SETTINGS;
   draw();
@@ -109,24 +116,27 @@ async function readAll(): Promise<string[]> {
   const next: Plan = { tasks: await from.list("tasks"), routines: await from.list("routines"), routineDays: await from.routineDays() };
   const cats = (await from.list("categories")).sort((a, b) => a.name.localeCompare(b.name, "es"));
   const prefs = await from.settings();
-  if (from !== book) return [];
   const now = new Date();
+  const pays = await from.payments(knownDays(dayOf(now))), places = await from.list("accounts");
+  if (from !== book) return [];
   if (dayOf(now) !== today) {
     if (day === today) day = dayOf(now);
     today = dayOf(now);
   }
-  [plan, categories, settings] = [next, cats, prefs];
+  [plan, categories, settings, payments, accounts] = [next, cats, prefs, pays, places];
   if (!categories.some((c) => c.id === filter)) filter = null;
-  const state = JSON.stringify([plan, categories, settings, today]);
+  const state = JSON.stringify([plan, categories, settings, payments, accounts, today]);
   if (state !== drawn) draw();
   drawn = state;
   paintNotices();
   if (ticks.length) changed();
   const on = Boolean(settings.notices && (isAndroid ? settings.android : settings.windows));
+  const due = announced(payments, today);
+  if (on && due.length) askOnce();
   const { shown } = await publish(
-    { dark: isDark(), hoy: on && settings.today ? settings.today_at : null, man: on && settings.tomorrow ? settings.tomorrow_at : null, days: snapshot(plan, categories, today) },
-    on ? notices(plan.tasks, settings, now) : [],
-    on ? reminders(plan.tasks, settings, now) : [],
+    { dark: isDark(), hoy: on && settings.today ? settings.today_at : null, man: on && settings.tomorrow ? settings.tomorrow_at : null, days: snapshot(plan, categories, today), payments: on ? due : [] },
+    on ? notices(plan.tasks, settings, now, due) : [],
+    on ? reminders(plan.tasks, settings, now, due) : [],
     ticks,
   );
   paintNotices();
@@ -143,8 +153,27 @@ const setDone = (to: Notebook, item: { id: string; day: string | null }, done: b
   return item.day ? to.editRoutineDay(item.id, item.day, { done_at }) : to.edit("tasks", item.id, { done_at });
 };
 
+/** Android only lets the app ask a couple of times, so it asks when a notice first makes sense. */
+function askOnce() {
+  if (!isAndroid || !settings.notices || !settings.android || canNotify() || localStorage.getItem("asked-to-notify")) return;
+  localStorage.setItem("asked-to-notify", "1");
+  askToNotify();
+}
+
+/** Ticking a payment records it in Dinero, today if it is still to come. */
+async function togglePayment(item: Item) {
+  const payment = payments.list.find((p) => p.id === item.id)!;
+  if (item.done_at) await book!.undoPayment(payment, item.day!);
+  else if (accounts.some((a) => a.id === payment.account_id && !a.archived_at)) await book!.recordPayment(payment, item.day!, { amount: payment.amount, day: item.day! < today ? item.day! : today });
+  else openPayments();
+}
+function openPayments() {
+  go("dinero");
+  showWaiting();
+}
+
 async function toggle(item: Item) {
-  await setDone(book!, item, !item.done_at);
+  await (item.payment ? togglePayment(item) : setDone(book!, item, !item.done_at));
   await edited();
 }
 
@@ -239,11 +268,7 @@ async function save(d: Draft, note_id: string | null = null) {
   if (d.repeat) await book.add("routines", { title, category_id, start_time, end_time, repeat: d.repeat, weekdays: d.weekdays, starts_on: d.date ?? today, ends_on: d.ends_on });
   else {
     await book.add("tasks", { title, category_id, start_time, end_time, due_date: d.date, note_id });
-    // Android only lets the app ask a couple of times, so it asks when a notice first makes sense.
-    if (d.date && isAndroid && settings.notices && settings.android && !canNotify() && !localStorage.getItem("asked-to-notify")) {
-      localStorage.setItem("asked-to-notify", "1");
-      askToNotify();
-    }
+    if (d.date) askOnce();
   }
   await edited();
 }
@@ -333,7 +358,7 @@ async function routineMenu(item: Item) {
   await edited();
 }
 
-const menu = (item: Item) => (item.day ? routineMenu(item) : editTask(item.id));
+const menu = (item: Item) => (item.payment ? openPayments() : item.day ? routineMenu(item) : editTask(item.id));
 
 async function editCategory(category: Category) {
   const answer = await ask({
@@ -390,7 +415,17 @@ function row(item: Item, when: string, chip = true) {
   );
 }
 
-const details = (item: Item) => [timeText(item.start, item.end), item.repeat].filter(Boolean).join(", ");
+const details = (item: Item) => item.payment ?? [timeText(item.start, item.end), item.repeat].filter(Boolean).join(", ");
+
+function paymentItems(from: string, to: string): Item[] {
+  if (filter) return [];
+  return payments.list.flatMap((p) => dueDays(p, from, to).flatMap((day): Item[] => {
+    const recorded = payments.done[paymentKey(p, day)], account = accounts.find((a) => a.id === (recorded ?? p).account_id)?.name ?? "otra cuenta";
+    if (recorded === null) return [];
+    const says = recorded ? `${pesos(recorded.amount)} ${p.kind === "gasto" ? "de" : "en"} ${account}, registrado en Dinero` : p.kind === "gasto" ? `Pago de ${pesos(p.amount)} con ${account}` : `Ingreso de ${pesos(p.amount)} a ${account}`;
+    return [{ id: p.id, day, date: day, title: p.title, start: null, end: null, category_id: null, done_at: recorded ? recorded.created_at : null, repeat: "", payment: says }];
+  }));
+}
 
 function drawTasks(visible: Plan) {
   const views = taskGroups(visible, today);
@@ -421,7 +456,13 @@ function closeSummary() {
   localStorage.setItem("summary-seen", today);
   summary = undefined;
 }
-$("summary-open").addEventListener("click", () => { closeSummary(); view = "hoy"; draw(); });
+$("summary-open").addEventListener("click", () => {
+  const money = summary?.open === "dinero";
+  closeSummary();
+  view = "hoy";
+  draw();
+  if (money) openPayments();
+});
 $("summary-close").addEventListener("click", () => { closeSummary(); draw(); });
 
 function categoryButtons(full: boolean) {
@@ -436,7 +477,7 @@ function categoryButtons(full: boolean) {
 function drawAgenda(visible: Plan) {
   const start = monday(day);
   const week = Array.from({ length: 7 }, (_, i) => addDays(start, i));
-  const items = itemsBetween(visible, start, week[6]).filter(shown);
+  const items = [...itemsBetween(visible, start, week[6]).filter(shown), ...paymentItems(start, week[6])].sort(byTime);
   const isToday = (d: string) => d === today;
   $("week-name").textContent = weekTitle(start);
   $("agenda-title").textContent = !phone.matches ? weekTitle(start) : isToday(day) ? `Hoy, ${longDay(day, day).toLowerCase()}` : longDay(day, today);
@@ -447,7 +488,7 @@ function drawAgenda(visible: Plan) {
       el("div", { className: "strip" }, ...week.map((d, i) =>
         labelled(pressed(el("button", { onclick: () => { day = d; draw(); }, key: d }, el("span", {}, DAYS[i].slice(0, 3)), el("b", {}, String(dayNumber(d)))), d === day), longDay(d, today)))),
       ...now.map((i) => {
-        const node = row(i, i.repeat || !categoryOf(i) ? details(i) : `${details(i)}, ${categoryOf(i)!.name}`, false);
+        const node = row(i, i.payment || i.repeat || !categoryOf(i) ? details(i) : `${details(i)}, ${categoryOf(i)!.name}`, false);
         node.classList.add("card", colorOf(i));
         return node;
       }),
@@ -466,7 +507,7 @@ function drawAgenda(visible: Plan) {
               pressed(
                 el(
                   "button", { onclick: run(() => toggle(item)), key: keyOf(item) },
-                  el("small", { innerHTML: item.day ? LOOP : "" }, timeText(item.start, item.end)),
+                  el("small", { innerHTML: item.day ? LOOP : "" }, item.payment ?? timeText(item.start, item.end)),
                   el("span", { className: item.done_at ? "done" : "" }, item.title),
                 ),
                 Boolean(item.done_at),
@@ -588,7 +629,7 @@ function windowPanel() {
 function exampleNotice(): [string, string, string] {
   if (!settings.today && !settings.tomorrow) return ["Sin avisos", "Elige cuándo avisarte", "Marca las que vencen hoy, mañana o ambas."];
   if (!settings.windows && !settings.android) return ["Sin avisos", "Elige dónde avisarte", "Marca Windows, Android o ambos."];
-  const [next] = notices(plan.tasks, settings, new Date());
+  const [next] = notices(plan.tasks, settings, new Date(), announced(payments, today));
   if (!next) return ["Próximo aviso", "No hay avisos pendientes", "Si no vence nada, no te avisa."];
   const at = new Date(next.at), date = dayOf(at);
   const when = date === today ? "Hoy" : date === addDays(today, 1) ? "Mañana" : longDay(date, today);

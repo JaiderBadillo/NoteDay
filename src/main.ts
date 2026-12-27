@@ -2,10 +2,10 @@ import "./theme.ts";
 import Database from "@tauri-apps/plugin-sql";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { readMoneyLink, readTaskLink } from "./links.ts";
+import { readMoneyLink, readPaymentLink, readTaskLink } from "./links.ts";
 import { $, fail, status } from "./dom.ts";
 import { onBack } from "./back.ts";
-import { closeMoney, newMovement, openMoney, refreshMoney } from "./dinero.ts";
+import { closeMoney, newMovement, openMoney, payFromNotice, refreshMoney, showWaiting } from "./dinero.ts";
 import { GROUPS, Notebook, type Remote } from "./notebook.ts";
 import { listenToWidget, showTasksWindow } from "./native.ts";
 import { closeNotebook, flush, onReplaced, openNotebook, refresh } from "./notes.ts";
@@ -49,10 +49,17 @@ async function sync() {
     healthy = channels.every((c) => (c.state as string) === "joined");
     if (current === book) status("Sincronizado");
   } catch (error) {
-    healthy = false;
     console.warn(error);
+    const [failed, ...others] = current.failed;
+    const onlyPayments = isOldSchema(error) && !others.length && failed?.[0] === "payments";
+    // Everything else works: trying again every few minutes is enough.
+    healthy = onlyPayments && channels.slice(0, -1).every((c) => (c.state as string) === "joined");
     if (current === book)
-      status(isOldSchema(error) ? "Guardado en este dispositivo. Falta actualizar la base de datos en Supabase." : "Guardado en este dispositivo. Se sincronizará cuando haya conexión.");
+      status(
+        onlyPayments ? "Sincronizado, menos los pagos que se repiten: falta actualizar la base de datos en Supabase."
+        : isOldSchema(error) ? "Guardado en este dispositivo. Falta actualizar la base de datos en Supabase."
+        : "Guardado en este dispositivo. Se sincronizará cuando haya conexión.",
+      );
   } finally {
     syncing = false;
   }
@@ -85,11 +92,13 @@ async function open(uid: string) {
   book = new Notebook(db as never, uid, onReplaced);
   remote = supabase && remoteFor(supabase, uid);
   await openNotebook(book, remote, scheduleSync);
-  await openAgenda(book, scheduleSync);
-  await openMoney(book, scheduleSync);
+  // A payment ticked in the agenda is money, and one recorded in Dinero changes the agenda and the notices.
+  await openAgenda(book, () => { scheduleSync(); refreshMoney().catch(fail); });
+  await openMoney(book, () => { scheduleSync(); refreshAgenda().catch(fail); });
   start?.hide();
   $("app").hidden = false;
   if (wanted) showMoney(wanted);
+  if (paid) pay(paid);
   if (!supabase) return status("Supabase sin configurar: las notas solo se guardan en este dispositivo.");
   $("account").hidden = false;
   // One channel per group: one that asks for a table the server lacks gets nothing at all.
@@ -167,15 +176,26 @@ onBack(() => {
 
 // --- Links from notices and widgets ---
 
-let wanted: "gasto" | "ingreso" | undefined;
-/** Opens the form for a new movement, now or as soon as the account is open. */
-function showMoney(kind: "gasto" | "ingreso") {
+let wanted: "gasto" | "ingreso" | "ver" | undefined;
+/** Opens Dinero, or its form for a new movement, now or as soon as the account is open. */
+function showMoney(kind: "gasto" | "ingreso" | "ver") {
   wanted = kind;
   if (!book || $("app").hidden) return;
   wanted = undefined;
   go("dinero");
+  if (kind === "ver") return showWaiting();
   // One form is enough, however many times the widget is pressed.
   if (!document.querySelector("dialog[open]")) newMovement(kind).catch(fail);
+}
+
+let paid: { id: string; day: string } | undefined;
+/** The same for "Ya lo pagué" in a notice. */
+function pay(payment: { id: string; day: string }) {
+  paid = payment;
+  if (!book || $("app").hidden) return;
+  paid = undefined;
+  go("dinero");
+  payFromNotice(payment.id, payment.day).catch(fail);
 }
 
 const follow = (urls: string[] | null) => {
@@ -184,6 +204,8 @@ const follow = (urls: string[] | null) => {
     if (create !== undefined) showTasks(create);
     const kind = readMoneyLink(url);
     if (kind) showMoney(kind);
+    const payment = readPaymentLink(url);
+    if (payment) pay(payment);
   }
 };
 void onOpenUrl(follow).catch(fail);

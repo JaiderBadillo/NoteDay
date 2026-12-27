@@ -102,9 +102,19 @@ object Agenda {
     prefs(context).edit().putString("ticks", json(context, "ticks").put("$id $day", tick).toString()).commit()
   }
 
+  /** One date of a payment: `PaymentDue` in src/agenda.ts. */
+  private class Payment(val title: String, val income: Boolean, val link: String)
+
+  private fun payments(context: Context, offset: Int): List<Payment> {
+    // A version before 0.5 saved none.
+    val list = json(context, "snapshot").optJSONArray("payments") ?: return emptyList()
+    return List(list.length()) { list.getJSONObject(it) }.filter { it.getString("day") == dayKey(offset) }
+      .map { Payment(it.getString("title"), it.getBoolean("income"), it.getString("link")) }
+  }
+
   /** Redraws the widgets and withdraws notices whose tasks are all done. */
   fun refresh(context: Context, finished: () -> Unit = {}) {
-    for ((kind, offset) in KINDS) if (pending(context, offset).isEmpty()) NotificationManagerCompat.from(context).cancel(kind, 0)
+    for ((kind, offset) in KINDS) if (pending(context, offset).isEmpty() && payments(context, offset).isEmpty()) NotificationManagerCompat.from(context).cancel(kind, 0)
     CoroutineScope(Dispatchers.Default).launch {
       try {
         redrawWidgets(context)
@@ -148,14 +158,25 @@ object Agenda {
   private fun show(context: Context, offset: Int) {
     val tasks = pending(context, offset).map { it.title }
     val manager = NotificationManagerCompat.from(context)
-    if (tasks.isEmpty() || !manager.areNotificationsEnabled()) return
+    val payments = payments(context, offset)
+    if (tasks.isEmpty() && payments.isEmpty() || !manager.areNotificationsEnabled()) return
     if (Build.VERSION.SDK_INT >= 26)
       manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.notices), NotificationManager.IMPORTANCE_DEFAULT))
     val day = if (offset == 0) "hoy" else "mañana"
     // Same words as `noticeFor` in src/agenda.ts, which Windows uses.
-    val title = if (tasks.size == 1) "1 tarea vence $day" else "${tasks.size} tareas vencen $day"
-    val body = tasks.take(4).joinToString(", ") + if (tasks.size > 4) " y ${tasks.size - 4} más" else ""
-    val open = PendingIntent.getActivity(context, 0, openTasks(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val names = tasks + payments.map { it.title }
+    val alone = payments.singleOrNull()?.takeIf { tasks.isEmpty() }
+    val incomes = payments.count { it.income }
+    val parts = listOf("tarea" to tasks.size, "pago" to payments.size - incomes, "ingreso" to incomes).filter { it.second > 0 }.map { (one, n) -> "$n $one${if (n == 1) "" else "s"}" }
+    val title = when {
+      alone != null -> "${alone.title} ${if (alone.income) "llega" else "vence"} $day"
+      payments.isNotEmpty() -> "${(parts.dropLast(1).joinToString(", ") + " y ").takeIf { parts.size > 1 } ?: ""}${parts.last()} para $day"
+      tasks.size == 1 -> "1 tarea vence $day"
+      else -> "${tasks.size} tareas vencen $day"
+    }
+    val body = if (alone != null) "Regístralo en Dinero cuando pase." else names.take(4).joinToString(", ") + if (names.size > 4) " y ${names.size - 4} más" else ""
+    // Each link is another PendingIntent, because Android compares the address too.
+    fun page(link: String) = PendingIntent.getActivity(context, 0, openLink(context, link), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val later = Intent(context, AgendaReceiver::class.java).setAction(AgendaReceiver.SNOOZE).putExtra("due", dayKey(offset))
     val snooze = PendingIntent.getBroadcast(context, offset, later, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val notice = NotificationCompat.Builder(context, CHANNEL)
@@ -164,12 +185,14 @@ object Agenda {
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
-      .setContentIntent(open)
+      .setContentIntent(page(if (tasks.isEmpty()) "dinero" else "tareas"))
       .setAutoCancel(true)
-      .addAction(0, context.getString(R.string.see_tasks), open)
-      .addAction(0, context.getString(R.string.remind_later), snooze)
-      .build()
-    manager.notify(KINDS[offset].first, 0, notice)
+    if (tasks.isNotEmpty()) notice.addAction(0, context.getString(R.string.see_tasks), page("tareas"))
+    val only = payments.singleOrNull()?.takeIf { offset == 0 }
+    if (only != null) notice.addAction(0, context.getString(if (only.income) R.string.arrived else R.string.paid), page(only.link))
+    else if (payments.isNotEmpty()) notice.addAction(0, context.getString(R.string.see_money), page("dinero"))
+    notice.addAction(0, context.getString(R.string.remind_later), snooze)
+    manager.notify(KINDS[offset].first, 0, notice.build())
   }
 
   @Synchronized
@@ -210,8 +233,9 @@ object Agenda {
   }
 
   /** src/links.ts reads these links. */
-  fun openTasks(context: Context, create: Boolean = false): Intent =
-    Intent(Intent.ACTION_VIEW, Uri.parse("${context.packageName}://tareas${if (create) "/nueva" else ""}"), context, MainActivity::class.java)
+  fun openTasks(context: Context, create: Boolean = false) = openLink(context, if (create) "tareas/nueva" else "tareas")
+  private fun openLink(context: Context, link: String): Intent =
+    Intent(Intent.ACTION_VIEW, Uri.parse("${context.packageName}://$link"), context, MainActivity::class.java)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 

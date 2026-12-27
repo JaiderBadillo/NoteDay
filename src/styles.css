@@ -453,6 +453,21 @@ dialog .fields input, dialog .fields select { min-width: 0; }
 .entry .what { font-weight: 500; }
 .entry .what small { font-weight: 400; }
 #movements > .outlined { margin-top: 14px; }
+#payment-done { min-height: 48px; padding: 4px 16px; border-radius: 12px; background: var(--raise); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+#payment-done:not([hidden]) + #waiting { margin-top: -4px; }
+#waiting { display: grid; gap: 10px; padding: 16px; border-radius: 14px; background: var(--side); }
+#waiting > div { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; align-items: center; gap: 10px 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+#waiting .what { font-size: 16px; }
+#waiting .what .hint { margin-top: 4px; font-size: 14px; }
+#waiting input { min-height: 46px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); font-size: 17px; font-weight: 600; text-align: right; }
+#waiting .row { flex-wrap: nowrap; }
+#waiting > .outlined { justify-self: start; }
+#payments-body > .title { gap: 12px; }
+.ends { text-align: right; white-space: nowrap; }
+.ends small { display: block; font-size: 14px; color: var(--soft); }
+.movement .tick { display: flex; align-items: flex-start; gap: 12px; }
+.movement .tick input { flex: none; width: 22px; height: 22px; min-height: 0; margin: 1px 0 0; }
+.movement label small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
 #money #movements .title { color: var(--ink); min-height: 52px; }
 
 /* Phone layout */
@@ -538,6 +553,9 @@ dialog .fields input, dialog .fields select { min-width: 0; }
   #money #units, #period-arrows { flex: 1 1 100%; }
   #period-arrows { justify-content: space-between; }
   #money section > .title:first-child { row-gap: 12px; }
+  #waiting > div { grid-template-columns: minmax(0, 1fr) 130px; }
+  #waiting .row { grid-column: 1 / -1; }
+  #waiting .row button { flex: 1; }
   #category-filter { flex: 1; }
   #filter-bar { grid-template-columns: 1fr 1fr; }
   #filter-bar label:first-child { grid-column: 1 / -1; }
