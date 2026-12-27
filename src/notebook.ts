@@ -95,6 +95,29 @@ export interface Movement {
   created_at: string;
 }
 
+/** An expense or income that repeats. It only counts once each date is recorded as a movement. */
+export interface Payment {
+  id: string;
+  title: string;
+  kind: "gasto" | "ingreso";
+  /** What to suggest. When it varies, the last one recorded. */
+  amount: number;
+  /** 0 or 1, as `notice`. */
+  varies: number;
+  account_id: string;
+  category_id: string | null;
+  repeat: "semanal" | "quincenal" | "mensual" | "anual";
+  /** Its first date; the others are counted from it. */
+  starts_on: string;
+  notice: number;
+}
+
+export interface Payments {
+  list: Payment[];
+  /** By payment and date ("id day"): its movement, or null if it was skipped. */
+  done: Record<string, Movement | null>;
+}
+
 /** When and where to announce tasks that are due. The switches are 0 or 1. */
 export interface Settings {
   notices: number;
@@ -116,6 +139,7 @@ interface Listed {
   accounts: Account;
   money_categories: MoneyCategory;
   movements: Movement;
+  payments: Payment;
 }
 
 export type Table = keyof typeof FIELDS;
@@ -145,6 +169,8 @@ export const FIELDS = {
   accounts: ["name", "opening", "archived_at", "deleted_at"],
   money_categories: ["name", "kind", "color", "monthly_limit", "deleted_at"],
   movements: ["kind", "day", "detail", "amount", "account_id", "to_account_id", "category_id", "deleted_at"],
+  payments: ["title", "kind", "amount", "varies", "account_id", "category_id", "repeat", "starts_on", "notice", "deleted_at"],
+  payment_days: ["payment_id", "day", "skipped"],
 } as const;
 
 /** Synced one group after the other; a problem in one never stops the rest. */
@@ -152,6 +178,7 @@ export const GROUPS: Table[][] = [
   ["folders", "notes"],
   ["categories", "tasks", "routines", "routine_days", "settings"],
   ["accounts", "money_categories", "movements"],
+  ["payments", "payment_days"],
 ];
 const FIRST_CATEGORIES = ["Comida", "Servicios", "Mercado", "Gym", "Transporte"];
 const NOTE_TEXT = ["title", "body"];
@@ -182,11 +209,15 @@ export function merge(table: Table, local: Fields, incoming: Fields, base: Field
     else merged[f] = local[f];
   }
   if (conflict) for (const f of content) merged[f] = incoming[f];
-  if (table === "movements" && (local.kind !== incoming.kind || local.kind === "traslado")) {
-    // These only make sense together: half of each side could send money to the account it leaves.
-    const shape = ["kind", "account_id", "to_account_id", "category_id"];
+  // These only make sense together: half of each side could send money to the account it leaves, or invent a date.
+  const together = (shape: string[]) => {
     const side = shape.some((f) => changed(local, f)) ? local : incoming;
     for (const f of shape) merged[f] = side[f];
+  };
+  if (table === "movements" && (local.kind !== incoming.kind || local.kind === "traslado")) together(["kind", "account_id", "to_account_id", "category_id"]);
+  if (table === "payments") {
+    together(["repeat", "starts_on"]);
+    if (local.kind !== incoming.kind) together(["kind", "category_id"]);
   }
   if (table === "notes") {
     // One device deleted a note while another was writing in it: keep it out of the trash.
@@ -202,7 +233,11 @@ export function merge(table: Table, local: Fields, incoming: Fields, base: Field
 export class Notebook {
   /** The note on screen. `generation` grows when a server version replaces its text. */
   openId: string | undefined;
+  /** The groups of tables that the last sync could not finish. */
+  failed: Table[][] = [];
   generation = 0;
+  /** Ids of the dates of payments, which take a while to work out. */
+  #dateIds = new Map<string, string>();
   #queue: Promise<unknown> = Promise.resolve();
   private db: Db;
   readonly uid: string;
@@ -298,7 +333,65 @@ export class Notebook {
   }
 
   remove(table: keyof Listed, id: string): Promise<void> {
-    return this.#lock(() => this.#update(table, id, { deleted_at: new Date().toISOString(), dirty: 1 }));
+    return this.#lock(async () => {
+      await this.#update(table, id, { deleted_at: new Date().toISOString(), dirty: 1 });
+      if (table === "movements") await this.#unskip(id);
+    });
+  }
+
+  async #dateId(paymentId: string, day: string): Promise<string> {
+    const key = `${paymentId} ${day}`;
+    if (!this.#dateIds.has(key)) this.#dateIds.set(key, await sharedId(paymentId, day));
+    return this.#dateIds.get(key)!;
+  }
+
+  /** `daysOf` tells which dates of each payment to look up. A movement counts more than a skip made on another device. */
+  async payments(daysOf: (p: Payment) => string[]): Promise<Payments> {
+    const list = await this.list("payments"), done: Payments["done"] = {};
+    const wanted: [string, string][] = [];
+    for (const p of list) for (const day of daysOf(p)) wanted.push([`${p.id} ${day}`, await this.#dateId(p.id, day)]);
+    const skipped = new Set((await this.#rows("payment_days", "skipped = 1")).map((d) => d.id));
+    const recorded = new Map<string, Movement>();
+    for (let i = 0; i < wanted.length; i += 500) {
+      const ids = wanted.slice(i, i + 500).map(([, id]) => id);
+      for (const m of await this.#rows<Movement>("movements", `deleted_at IS NULL AND id IN (${ids.map((_, n) => `$${n + 2}`).join(", ")})`, ids)) recorded.set(m.id, m);
+    }
+    for (const [key, id] of wanted) if (recorded.has(id) || skipped.has(id)) done[key] = recorded.get(id) ?? null;
+    return { list, done };
+  }
+
+  /**
+   * Records one date of a payment as a movement, with the same id on every device, so that two of them never record it twice.
+   * False if it already was. `once` also leaves alone what was recorded and then undone.
+   */
+  async recordPayment(p: Payment, due: string, fields: Pick<Movement, "amount" | "day"> & Partial<Movement>, once = false): Promise<boolean> {
+    const id = await this.#dateId(p.id, due);
+    return this.#lock(async () => {
+      const [old] = await this.#rows("movements", "id = $2", [id]);
+      if (old && (once || !old.deleted_at)) return false;
+      const suggested = { kind: p.kind, day: due, detail: p.title, amount: p.amount, account_id: p.account_id, category_id: p.category_id };
+      const now: Fields = { ...suggested, ...fields, deleted_at: null };
+      if (old) await this.#update("movements", id, { ...now, dirty: 1 });
+      // The base makes an amount changed on another device win over the suggested one, and recording win over an undo made there.
+      else await this.#insert("movements", now, { id, base: JSON.stringify({ ...pick("movements", suggested), deleted_at: "" }) });
+      if (p.varies && fields.amount !== p.amount) await this.#update("payments", p.id, { amount: fields.amount, dirty: 1 });
+      return true;
+    });
+  }
+
+  async skipPayment(p: Payment, due: string): Promise<void> {
+    await this.#put("payment_days", await this.#dateId(p.id, due), { payment_id: p.id, day: due, skipped: 0 }, { skipped: 1 });
+  }
+
+  /** Takes back the record or the skip: the date waits again, and suggests what `p` did. */
+  async undoPayment(p: Payment, due: string): Promise<void> {
+    const id = await this.#dateId(p.id, due);
+    await this.remove("movements", id);
+    if (p.varies) await this.edit("payments", p.id, { amount: p.amount });
+  }
+
+  #unskip(id: string): Promise<unknown> {
+    return this.db.execute("UPDATE payment_days SET skipped = 0, dirty = 1 WHERE user_id = $1 AND id = $2 AND skipped = 1", [this.uid, id]);
   }
 
   async editRoutineDay(routineId: string, day: string, fields: Partial<RoutineDay>): Promise<void> {
@@ -403,8 +496,13 @@ export class Notebook {
 
   /** Callers must not run two syncs at once. */
   async sync(remote: Remote): Promise<void> {
-    const errors: unknown[] = [];
-    for (const tables of GROUPS) await this.#syncTables(remote, tables).catch((error) => errors.push(error));
+    const errors: unknown[] = [], failed: Table[][] = [];
+    for (const tables of GROUPS)
+      await this.#syncTables(remote, tables).catch((error) => {
+        errors.push(error);
+        failed.push(tables);
+      });
+    this.failed = failed;
     if (errors.length) throw errors[0];
   }
 

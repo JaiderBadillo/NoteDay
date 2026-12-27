@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { balance } from "../src/money.ts";
-import { Notebook, type Db, type Note, type Remote, type Row, type Table } from "../src/notebook.ts";
+import { Notebook, type Db, type Note, type Payment, type Remote, type Row, type Table } from "../src/notebook.ts";
+import { dueDays } from "../src/payments.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
 const schema = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
@@ -15,6 +16,7 @@ function device(prepare?: (db: DatabaseSync) => void) {
   sqlite.exec(schema("local_2.sql"));
   sqlite.exec(schema("local_3.sql"));
   sqlite.exec(schema("local_4.sql"));
+  sqlite.exec(schema("local_5.sql"));
   // node:sqlite binds $1 by name, the plugin by position.
   const bind = (sql: string, args: unknown[] = []) =>
     Object.fromEntries(args.map((a, i) => [`$${i + 1}`, a] as const).filter(([k]) => new RegExp(`\\${k}(?!\\d)`).test(sql))) as Record<string, string>;
@@ -33,7 +35,7 @@ function device(prepare?: (db: DatabaseSync) => void) {
 function server() {
   const tables: Record<Table, Map<string, Row>> = {
     folders: new Map(), notes: new Map(), categories: new Map(), tasks: new Map(), routines: new Map(), routine_days: new Map(), settings: new Map(),
-    accounts: new Map(), money_categories: new Map(), movements: new Map(),
+    accounts: new Map(), money_categories: new Map(), movements: new Map(), payments: new Map(), payment_days: new Map(),
   };
   const images = new Map<string, string>();
   const remote: Remote = {
@@ -383,4 +385,118 @@ test("a drawing changed on two devices without connection keeps both pictures", 
   assert.deepEqual([(await b.find(id)).body, copy.body], [`![Firma](${ofA})`, `![Firma](${ofB})`]);
   assert.equal(await b.book.image(ofA, s.remote), "data:image/jpeg;base64,BBBB");
   assert.equal(await a.book.image(ofB, s.remote), "data:image/jpeg;base64,CCCC");
+});
+
+const everyDate = (p: Payment) => dueDays(p, p.starts_on, "2027-12-31");
+const rent = { title: "Arriendo", kind: "gasto", amount: 1_200_000, varies: 0, account_id: "banco", category_id: "casa", repeat: "mensual", starts_on: "2026-12-31", notice: 1 } as const;
+
+/** Two devices that share a payment, and what each of them counts. */
+async function sharedPayment(fields: Partial<Payment> = {}) {
+  const s = server(), a = device(), b = device();
+  await a.book.add("payments", { ...rent, ...fields });
+  const settle = async () => { for (const d of [a, b, a, b]) await d.book.sync(s.remote); };
+  await settle();
+  const payment = async (d: typeof a) => (await d.book.list("payments"))[0];
+  /** The amount recorded on that date, null if skipped, undefined if it still waits. */
+  const state = async (day = "2026-12-31") => {
+    const both = [];
+    for (const d of [a, b]) {
+      const { list, done } = await d.book.payments(everyDate), found = done[`${list[0]?.id} ${day}`];
+      both.push(found ? found.amount : found);
+    }
+    assert.deepEqual(both[0], both[1]);
+    assert.deepEqual((await a.book.list("movements")).map((m) => m.amount), (await b.book.list("movements")).map((m) => m.amount));
+    return both[0];
+  };
+  return { s, a, b, settle, payment, state };
+}
+
+test("the same payment recorded on two devices without connection counts once", async () => {
+  for (const [first, second, expected] of [[1_200_000, 1_200_000, 1_200_000], [1_200_000, 1_250_000, 1_250_000], [1_250_000, 1_200_000, 1_250_000]]) {
+    const { a, b, settle, payment, state } = await sharedPayment();
+    assert.equal(await a.book.recordPayment(await payment(a), "2026-12-31", { amount: first, day: "2026-12-31" }), true);
+    assert.equal(await a.book.recordPayment(await payment(a), "2026-12-31", { amount: first, day: "2026-12-31" }), false, "pressed twice");
+    await b.book.recordPayment(await payment(b), "2026-12-31", { amount: second, day: "2026-12-31" });
+    await settle();
+    // The amount someone changed wins over the suggested one, whoever syncs first.
+    assert.equal(await state(), expected);
+    assert.equal((await a.book.list("movements")).length, 1);
+  }
+});
+
+test("recording a payment wins over skipping it or undoing it on another device", async () => {
+  for (const order of ["ab", "ba"]) {
+    const { s, a, b, settle, payment, state } = await sharedPayment();
+    await a.book.recordPayment(await payment(a), "2026-12-31", { amount: 1_200_000, day: "2026-12-31" });
+    await b.book.skipPayment(await payment(b), "2026-12-31");
+    for (const d of order) await (d === "a" ? a : b).book.sync(s.remote);
+    await settle();
+    assert.equal(await state(), 1_200_000);
+    // Undone, it waits again: the skip must not come back.
+    await b.book.undoPayment(await payment(b), "2026-12-31");
+    await settle();
+    assert.equal(await state(), undefined);
+    // Recorded, undone and synced here while the other records it without connection.
+    await a.book.recordPayment(await payment(a), "2027-01-31", { amount: 1_200_000, day: "2027-01-31" });
+    await a.book.undoPayment(await payment(a), "2027-01-31");
+    await a.book.sync(s.remote);
+    await b.book.recordPayment(await payment(b), "2027-01-31", { amount: 1_200_000, day: "2027-01-31" });
+    await settle();
+    assert.equal(await state("2027-01-31"), 1_200_000);
+  }
+});
+
+test("skipping and undoing a payment syncs, and deleting its movement makes it wait again", async () => {
+  const { a, b, settle, payment, state } = await sharedPayment();
+  await a.book.skipPayment(await payment(a), "2026-12-31");
+  await settle();
+  assert.equal(await state(), null);
+  await b.book.undoPayment(await payment(b), "2026-12-31");
+  await settle();
+  assert.equal(await state(), undefined);
+  await b.book.recordPayment(await payment(b), "2026-12-31", { amount: 1, day: "2026-12-31" });
+  await settle();
+  const [movement] = await a.book.list("movements");
+  assert.deepEqual([movement.detail, movement.kind, movement.account_id, movement.category_id], ["Arriendo", "gasto", "banco", "casa"]);
+  await a.book.remove("movements", movement.id);
+  await settle();
+  assert.equal(await state(), undefined);
+  // An old notice must not record what was undone.
+  assert.equal(await a.book.recordPayment(await payment(a), "2026-12-31", { amount: 5, day: "2026-12-31" }, true), false);
+  await b.book.recordPayment(await payment(b), "2026-12-31", { amount: 2, day: "2026-12-31" });
+  await settle();
+  assert.equal(await state(), 2);
+});
+
+test("changing or removing a payment keeps what was recorded", async () => {
+  const { a, b, settle, payment } = await sharedPayment({ varies: 1 });
+  await a.book.recordPayment(await payment(a), "2026-12-31", { amount: 90_000, day: "2026-12-31" });
+  assert.equal((await payment(a)).amount, 90_000, "suggests the last one");
+  // One device changes when it repeats and the other its first date: never half of each.
+  await a.book.edit("payments", (await payment(a)).id, { repeat: "semanal", starts_on: "2027-01-04" });
+  await b.book.edit("payments", (await payment(b)).id, { starts_on: "2027-01-15", title: "Casa" });
+  await settle();
+  const now = await payment(a);
+  assert.deepEqual([now.repeat, now.starts_on, now.title], ["mensual", "2027-01-15", "Casa"]);
+  await a.book.remove("payments", now.id);
+  await settle();
+  assert.deepEqual([await b.book.list("payments"), (await b.book.list("movements")).map((m) => [m.day, m.amount, m.detail])], [[], [["2026-12-31", 90_000, "Arriendo"]]]);
+});
+
+test("without the tables of payments everything else syncs, and they go up later", async () => {
+  const s = server(), a = device(), b = device();
+  const missing: Remote = { ...s.remote, index: async (t) => { if (t.startsWith("payment")) throw new Error("old schema"); return s.remote.index(t); } };
+  await a.book.add("payments", rent);
+  const [p] = await a.book.list("payments");
+  await a.book.recordPayment(p, "2026-12-31", { amount: 7, day: "2026-12-31" });
+  await a.book.skipPayment(p, "2027-01-31");
+  await assert.rejects(a.book.sync(missing), /old schema/);
+  assert.deepEqual(a.book.failed, [["payments", "payment_days"]]);
+  await assert.rejects(b.book.sync(missing));
+  assert.deepEqual((await b.book.list("movements")).map((m) => m.amount), [7]);
+  await a.book.sync(s.remote);
+  await b.book.sync(s.remote);
+  assert.deepEqual(a.book.failed, []);
+  const { done } = await b.book.payments(everyDate);
+  assert.deepEqual([done[`${p.id} 2026-12-31`]?.amount, done[`${p.id} 2027-01-31`]], [7, null]);
 });

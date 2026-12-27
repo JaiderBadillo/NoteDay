@@ -69,6 +69,8 @@ export interface Item {
   category_id: string | null;
   done_at: string | null;
   repeat: string;
+  /** For a payment, what to say under its name; `id` and `day` tell which date it is. */
+  payment?: string;
 }
 
 const taskItem = (t: Task): Item => ({
@@ -155,33 +157,56 @@ export interface Notice {
   at: number;
   title: string;
   body: string;
+  /** What pressing it opens, read by src/links.ts. */
+  open: string;
+  buttons: { link: string; label: string }[];
 }
 
-export function noticeFor(tasks: Task[], kind: "hoy" | "man", due: string): Omit<Notice, "at"> | undefined {
+/** One date of a payment that nobody has recorded yet. */
+export interface PaymentDue {
+  title: string;
+  day: string;
+  income: boolean;
+  link: string;
+}
+
+/** Tasks and payments of a day together, without amounts: a notice can be read by anyone. Agenda.kt says the same: change both. */
+export function noticeFor(tasks: Task[], kind: "hoy" | "man", due: string, payments: PaymentDue[] = []): Omit<Notice, "at"> | undefined {
   const open = tasks.filter((t) => t.due_date === due && !t.done_at).map(taskItem).sort(byTime).map((i) => i.title);
-  if (!open.length) return;
-  const when = kind === "hoy" ? "hoy" : "mañana";
-  const body = open.slice(0, 4).join(", ") + (open.length > 4 ? ` y ${open.length - 4} más` : "");
-  return { tag: `${kind}-${due}`, title: open.length === 1 ? `1 tarea vence ${when}` : `${open.length} tareas vencen ${when}`, body };
+  const pays = payments.filter((p) => p.day === due), names = [...open, ...pays.map((p) => p.title)];
+  if (!names.length) return;
+  const when = kind === "hoy" ? "hoy" : "mañana", count = (n: number, one: string) => (n ? [`${n} ${one}${n === 1 ? "" : "s"}`] : []);
+  const incomes = pays.filter((p) => p.income).length;
+  const parts = [...count(open.length, "tarea"), ...count(pays.length - incomes, "pago"), ...count(incomes, "ingreso")];
+  const alone = names.length === 1 && pays[0];
+  const title = alone ? `${alone.title} ${alone.income ? "llega" : "vence"} ${when}`
+    : pays.length ? `${parts.join(", ").replace(/, (?=[^,]*$)/, " y ")} para ${when}`
+    : open.length === 1 ? `1 tarea vence ${when}` : `${open.length} tareas vencen ${when}`;
+  const body = alone ? "Regístralo en Dinero cuando pase." : names.slice(0, 4).join(", ") + (names.length > 4 ? ` y ${names.length - 4} más` : "");
+  const buttons = [
+    ...(open.length ? [{ link: "tareas", label: "Ver tareas" }] : []),
+    ...(!pays.length ? [] : pays.length === 1 && kind === "hoy" ? [{ link: pays[0].link, label: pays[0].income ? "Ya llegó" : "Ya lo pagué" }] : [{ link: "dinero", label: "Ver en Dinero" }]),
+  ];
+  return { tag: `${kind}-${due}`, title, body, open: open.length ? "tareas" : "dinero", buttons };
 }
 
 /** The notices still to come, soonest first. */
-export function notices(tasks: Task[], s: Settings, now: Date): Notice[] {
+export function notices(tasks: Task[], s: Settings, now: Date, payments: PaymentDue[] = []): Notice[] {
   const today = dayOf(now);
-  const days = [...new Set(tasks.flatMap((t) => (t.due_date && t.due_date >= today && !t.done_at ? [t.due_date] : [])))];
+  const days = [...new Set([...tasks.flatMap((t) => (t.due_date && t.due_date >= today && !t.done_at ? [t.due_date] : [])), ...payments.map((p) => p.day)])];
   return days
     .flatMap((due) => [
-      ...(s.today ? [{ at: moment(due, s.today_at), notice: noticeFor(tasks, "hoy", due) }] : []),
-      ...(s.tomorrow ? [{ at: moment(addDays(due, -1), s.tomorrow_at), notice: noticeFor(tasks, "man", due) }] : []),
+      ...(s.today ? [{ at: moment(due, s.today_at), notice: noticeFor(tasks, "hoy", due, payments) }] : []),
+      ...(s.tomorrow ? [{ at: moment(addDays(due, -1), s.tomorrow_at), notice: noticeFor(tasks, "man", due, payments) }] : []),
     ])
     .flatMap(({ at, notice }) => (notice && at > now.getTime() ? [{ ...notice, at }] : []))
     .sort((a, b) => a.at - b.at);
 }
 
 /** What a reminder asked for earlier can still say now: nothing if those tasks are done. */
-export function reminders(tasks: Task[], s: Settings, now: Date): Omit<Notice, "at">[] {
+export function reminders(tasks: Task[], s: Settings, now: Date, payments: PaymentDue[] = []): Omit<Notice, "at">[] {
   const today = dayOf(now);
-  return [s.today && noticeFor(tasks, "hoy", today), s.tomorrow && noticeFor(tasks, "man", addDays(today, 1))].filter((n) => !!n);
+  return [s.today && noticeFor(tasks, "hoy", today, payments), s.tomorrow && noticeFor(tasks, "man", addDays(today, 1), payments)].filter((n) => !!n);
 }
 
 export interface Snapshot {
@@ -190,6 +215,8 @@ export interface Snapshot {
   hoy: string | null;
   man: string | null;
   days: Record<string, SnapshotItem[]>;
+  /** For the notices. The widgets show only tasks. */
+  payments: PaymentDue[];
 }
 export interface SnapshotItem {
   id: string;

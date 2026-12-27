@@ -39,6 +39,12 @@ pub fn run() {
             sql: include_str!("local_4.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 5,
+            description: "payments",
+            sql: include_str!("local_5.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     let context = tauri::generate_context!();
