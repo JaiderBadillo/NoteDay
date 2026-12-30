@@ -13,7 +13,7 @@ use windows::{
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GW_HWNDPREV, GWL_EXSTYLE,
-                GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, IsWindowVisible, KillTimer, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
+                GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, IsWindowVisible, KillTimer, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOSIZE, SetTimer, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_STYLECHANGING, WM_TIMER,
                 WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
@@ -27,7 +27,8 @@ static TASKS: AtomicIsize = AtomicIsize::new(0);
 static MARK: AtomicIsize = AtomicIsize::new(0);
 /// Out of the bottom for now, over the shown desktop or because someone asked to see it.
 static RAISED: AtomicBool = AtomicBool::new(false);
-
+/// "Mostrar tareas" put it in front.
+static BROUGHT: AtomicBool = AtomicBool::new(false);
 /// Looks left to take after the last change.
 static LOOKS: AtomicU8 = AtomicU8::new(0);
 
@@ -62,28 +63,39 @@ pub fn keep(tasks: HWND) -> Result<()> {
 /// In front until another window is used. The caller gives it the keyboard.
 pub fn bring() {
     RAISED.store(true, Relaxed);
+    BROUGHT.store(true, Relaxed);
     put(window(&TASKS), HWND_TOP);
 }
 
-fn desktop_is_shown() -> bool {
+/// The desktop, while Windows shows it over the other windows.
+fn shown_desktop() -> Option<HWND> {
     unsafe {
         let mut above = GetWindow(window(&MARK), GW_HWNDPREV);
         while let Ok(w) = above {
             if IsWindowVisible(w).as_bool() && FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None).is_ok() {
-                return true;
+                return Some(w);
             }
             above = GetWindow(w, GW_HWNDPREV);
         }
-        false
+        None
     }
 }
 
 fn arrange() {
     let tasks = window(&TASKS);
-    if desktop_is_shown() {
+    let in_use = unsafe { GetForegroundWindow() } == tasks;
+    if in_use && BROUGHT.load(Relaxed) {
+        return;
+    }
+    BROUGHT.store(false, Relaxed);
+    if let Some(desktop) = shown_desktop() {
         RAISED.store(true, Relaxed);
-        put(tasks, HWND_TOPMOST);
-    } else if unsafe { GetForegroundWindow() } != tasks && RAISED.swap(false, Relaxed) {
+        // Just over the desktop. Windows ignores HWND_TOPMOST from an app that is not the one in use.
+        let above = unsafe { GetWindow(desktop, GW_HWNDPREV) }.unwrap_or(HWND_TOP);
+        if above != tasks {
+            put(tasks, above);
+        }
+    } else if RAISED.swap(false, Relaxed) {
         put(tasks, HWND_BOTTOM);
     }
 }
