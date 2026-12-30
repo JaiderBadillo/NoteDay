@@ -3,7 +3,7 @@
 //! desktop over the windows at the bottom; while that lasts this window goes above it. Nothing here
 //! enters Explorer's own windows, so it also survives Explorer restarting.
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering::Relaxed};
 
 use windows::{
     Win32::{
@@ -13,8 +13,8 @@ use windows::{
             Shell::{DefSubclassProc, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, FindWindowExW, GW_HWNDPREV, GWL_EXSTYLE,
-                GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, IsWindowVisible, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_STYLECHANGING, WM_TIMER,
+                GetForegroundWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, HWND_TOPMOST, IsWindowVisible, KillTimer, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SetTimer, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_STYLECHANGING, WM_TIMER,
                 WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
@@ -27,6 +27,9 @@ static TASKS: AtomicIsize = AtomicIsize::new(0);
 static MARK: AtomicIsize = AtomicIsize::new(0);
 /// Out of the bottom for now, over the shown desktop or because someone asked to see it.
 static RAISED: AtomicBool = AtomicBool::new(false);
+
+/// Looks left to take after the last change.
+static LOOKS: AtomicU8 = AtomicU8::new(0);
 
 const TIMER: usize = 0x7A5;
 
@@ -56,12 +59,10 @@ pub fn keep(tasks: HWND) -> Result<()> {
     Ok(())
 }
 
-/// In front until another window is used.
+/// In front until another window is used. The caller gives it the keyboard.
 pub fn bring() {
-    let tasks = window(&TASKS);
     RAISED.store(true, Relaxed);
-    put(tasks, HWND_TOP);
-    let _ = unsafe { SetForegroundWindow(tasks) };
+    put(window(&TASKS), HWND_TOP);
 }
 
 fn desktop_is_shown() -> bool {
@@ -89,8 +90,9 @@ fn arrange() {
 
 unsafe extern "system" fn on_change(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     arrange();
-    // Windows moves the desktop a moment after it tells.
-    unsafe { SetTimer(Some(window(&TASKS)), TIMER, 250, None) };
+    // Windows moves the desktop some time after it tells, more so with many windows open.
+    LOOKS.store(10, Relaxed);
+    unsafe { SetTimer(Some(window(&TASKS)), TIMER, 200, None) };
 }
 
 unsafe extern "system" fn on_message(tasks: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -102,8 +104,10 @@ unsafe extern "system" fn on_message(tasks: HWND, message: u32, w: WPARAM, l: LP
                 *style = *style & !WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0;
             }
             WM_TIMER if w.0 == TIMER => {
-                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(tasks), TIMER);
                 arrange();
+                if LOOKS.fetch_sub(1, Relaxed) <= 1 {
+                    let _ = KillTimer(Some(tasks), TIMER);
+                }
                 return LRESULT(0);
             }
             _ => {}

@@ -40,6 +40,7 @@ pub fn show_tasks(app: AppHandle) {
             let _ = window.center();
         }
         crate::behind::bring();
+        let _ = window.set_focus();
     });
 }
 
