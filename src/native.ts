@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, Window } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Notice, Snapshot } from "./agenda.ts";
 import type { Movement } from "./notebook.ts";
 import { isAndroid } from "./platform.ts";
@@ -86,8 +86,8 @@ export const askToNotify = () => android?.allow();
 export const startsWithWindows = () => invoke<boolean>("starts_with_windows");
 export const setStartup = (on: boolean) => invoke("set_startup", { on });
 
-/** Looked up on click: that window may not exist yet when this page loads. */
-export const showTasksWindow = async () => (await Window.getByLabel("widget"))?.show();
+/** tasks_window.rs */
+export const showTasksWindow = () => invoke("show_tasks");
 
 export async function listenToWidget(on: { tick: () => void; open: (what: "tareas" | "nueva" | "dinero") => void }) {
   if (isAndroid) return;

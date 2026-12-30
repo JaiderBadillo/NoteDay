@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget",
-  "description": "Ventana flotante de tareas",
+  "description": "Ventana de tareas del escritorio",
   "platforms": ["windows"],
   "windows": ["widget"],
   "permissions": ["core:event:default", "core:window:allow-hide", "core:window:allow-start-dragging"]
